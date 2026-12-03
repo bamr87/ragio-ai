@@ -20,6 +20,9 @@ from pathlib import Path
 
 from . import config, db
 
+# The longest clip /api/clip cuts. rag.py keeps every cited passage within it, so each source plays.
+MAX_CLIP_SECONDS = 600
+
 
 class FfmpegMissing(RuntimeError):
     """ffmpeg is not on PATH, so no clip can be cut (the API answers 503)."""

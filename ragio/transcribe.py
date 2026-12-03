@@ -6,15 +6,49 @@ Two interchangeable backends:
 
 Output: data/transcripts/<episode_id>.json  +  rows in the `segments` table.
 
-    python -m ragio transcribe [--limit N] [--backend mlx]
+    python -m ragio transcribe [--limit N] [--backend mlx] [--retry-failed]
 """
 from __future__ import annotations
 
 import json
+import shutil
+import sqlite3
+import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import config, db
+from .clips import FfmpegMissing
+
+if TYPE_CHECKING:
+    import numpy as np
+
+SAMPLE_RATE = 16_000  # Whisper's input rate
+
+
+def decode_audio(path: Path) -> np.ndarray:
+    """Decode an audio file to 16 kHz mono float32 samples with the ffmpeg CLI.
+
+    faster-whisper decodes a path through PyAV, and faster-whisper 1.2.1 calls
+    `av.open(..., metadata_errors=...)`, which PyAV 19 removed: on a fresh install every episode
+    failed. ffmpeg is already required for clips, and this is the decode openai-whisper uses.
+    """
+    import numpy as np  # installed with faster-whisper
+
+    exe = shutil.which("ffmpeg")
+    if exe is None:
+        raise FfmpegMissing("ffmpeg not found on PATH; install ffmpeg")
+    proc = subprocess.run(
+        [exe, "-nostdin", "-loglevel", "error", "-threads", "0", "-i", str(path),
+         "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(SAMPLE_RATE), "-"],
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        lines = proc.stderr.decode(errors="replace").strip().splitlines()
+        reason = lines[-1].strip()[:300] if lines else f"exit status {proc.returncode}"
+        raise RuntimeError(f"ffmpeg could not decode {path.name}: {reason}")
+    return np.frombuffer(proc.stdout, np.int16).astype(np.float32) / 32768.0
 
 
 def _transcribe_faster_whisper(path: Path) -> dict:
@@ -25,7 +59,7 @@ def _transcribe_faster_whisper(path: Path) -> dict:
         model = WhisperModel(config.WHISPER_MODEL, device="auto", compute_type=config.WHISPER_COMPUTE)
         _transcribe_faster_whisper.model = model  # type: ignore[attr-defined]
     seg_iter, info = model.transcribe(
-        str(path),
+        decode_audio(path),  # samples, not a path: keeps faster-whisper's PyAV decoder out of it
         beam_size=5,
         vad_filter=True,               # skips music beds / silence → fewer hallucinations
         word_timestamps=True,
@@ -73,8 +107,23 @@ def transcribe_file(path: Path, backend: str = config.WHISPER_BACKEND) -> dict:
     return BACKENDS[backend](path)
 
 
-def transcribe_pending(limit: int | None = None, backend: str = config.WHISPER_BACKEND) -> None:
+def requeue_failed(conn: sqlite3.Connection) -> int:
+    """Put every episode whose transcription failed back to `downloaded`, so the next run retries it.
+
+    Only failures recorded by this stage (`error` starts with `transcribe:`) of episodes with an
+    audio path; a failed download stays failed.
+    """
+    return conn.execute(
+        "UPDATE episodes SET status='downloaded', error=NULL, updated_at=CURRENT_TIMESTAMP "
+        "WHERE status='failed' AND error LIKE 'transcribe:%' AND audio_path IS NOT NULL"
+    ).rowcount
+
+
+def transcribe_pending(limit: int | None = None, backend: str = config.WHISPER_BACKEND,
+                       retry_failed: bool = False) -> None:
     with db.tx() as conn:
+        if retry_failed:
+            print(f"transcribe: {requeue_failed(conn)} failed episodes back in the queue")
         todo = db.episodes_with_status(conn, "downloaded")
     if limit:
         todo = todo[:limit]
