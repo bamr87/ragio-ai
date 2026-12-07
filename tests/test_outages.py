@@ -3,7 +3,8 @@
 Runs offline: retrieval and the LLM are patched, so no Qdrant, Ollama or corpus is needed.
 A dependency failure (Qdrant or Ollama unreachable) is a 503 with the reason in `detail` on
 the JSON endpoints, and an `error` event followed by `done` on the SSE stream. A request
-that fails validation is still a 422.
+that fails validation is still a 422, and a Qdrant 4xx (Qdrant is up and refused the request,
+for example because the collection was never indexed) is still a 500.
 """
 from __future__ import annotations
 
@@ -11,7 +12,10 @@ import json
 import unittest
 from unittest import mock
 
+import httpx
 from fastapi.testclient import TestClient
+from ollama import ResponseError
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 import app as app_module
 from ragio import rag
@@ -21,6 +25,10 @@ REFUSED = ConnectionError("[Errno 111] Connection refused")
 
 def sse_events(body: str) -> list[dict]:
     return [json.loads(chunk[len("data: "):]) for chunk in body.split("\n\n") if chunk.startswith("data: ")]
+
+
+def qdrant_response(status: int, reason: str) -> UnexpectedResponse:
+    return UnexpectedResponse(status, reason, b"{}", httpx.Headers())
 
 
 def one_hit() -> list[rag.EpisodeHit]:
@@ -44,6 +52,44 @@ class OutageTests(unittest.TestCase):
             with self.subTest(url=str(resp.url)):
                 self.assertEqual(resp.status_code, 503)
                 self.assertIn("ConnectionError: [Errno 111] Connection refused", resp.json()["detail"])
+
+    def test_every_dependency_error_type_is_a_503(self) -> None:
+        outages = (
+            ResponseHandlingException(REFUSED),  # what qdrant-client raises when Qdrant is down
+            qdrant_response(500, "Internal Server Error"),
+            qdrant_response(503, "Service Unavailable"),
+            httpx.ConnectError("refused"),
+            httpx.ReadTimeout("timed out"),
+            ResponseError("model runner has stopped", 500),
+            TimeoutError("timed out"),
+        )
+        for exc in outages:
+            with self.subTest(exc=repr(exc)), mock.patch.object(rag, "retrieve", side_effect=exc):
+                search = self.client.get("/api/search", params={"q": "hello"})
+                ask = self.client.post("/api/ask", json={"question": "hello"})
+                self.assertEqual((search.status_code, ask.status_code), (503, 503))
+                self.assertIn(type(exc).__name__, search.json()["detail"])
+
+    def test_ask_is_a_503_when_the_llm_is_down(self) -> None:
+        fake_settings = mock.Mock()
+        fake_settings.llm.complete.side_effect = httpx.ConnectError("refused")
+        with mock.patch.object(rag, "retrieve", return_value=one_hit()), \
+                mock.patch.object(rag, "Settings", fake_settings):
+            resp = self.client.post("/api/ask", json={"question": "hello"})
+
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("ConnectError: refused", resp.json()["detail"])
+
+    def test_a_qdrant_4xx_is_a_500_not_an_outage(self) -> None:
+        for exc in (qdrant_response(404, "Not Found"), qdrant_response(400, "Bad Request")):
+            with self.subTest(exc=repr(exc)), mock.patch.object(rag, "retrieve", side_effect=exc):
+                search = self.client.get("/api/search", params={"q": "hello"})
+                ask = self.client.post("/api/ask", json={"question": "hello"})
+                stream = self.client.post("/api/ask/stream", json={"question": "hello"})
+                self.assertEqual((search.status_code, ask.status_code), (500, 500))
+                events = sse_events(stream.text)
+                self.assertEqual([e["type"] for e in events], ["error", "done"])
+                self.assertIn("UnexpectedResponse", events[0]["message"])
 
     def test_stream_ends_with_error_then_done_when_retrieval_is_down(self) -> None:
         with mock.patch.object(rag, "retrieve", side_effect=REFUSED):
