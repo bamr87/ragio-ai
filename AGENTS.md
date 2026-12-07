@@ -72,4 +72,4 @@ Continuous evolution: the hub's weekly repo-evolution loop and backlog fan-out o
 
 ## Standard deviations
 
-- UPS-QA-10 waived until 2027-03-01: `tests/` is a first offline suite (the HTTP probes and clip error handling, run in CI), but the pipeline stages themselves (transcribe, index, retrieve, answer) are untested because they depend on Ollama, Qdrant and Whisper models. Offline retrieval tests are tracked in issue #3.
+- UPS-QA-10 waived until 2027-03-01: `tests/` is a first offline suite (the HTTP probes and clip error handling, run in CI), but no pipeline stage has tests yet. Transcribe, index, retrieve and answer depend on Ollama, Qdrant or Whisper models; catalog and chunk need none of them and can be tested offline. Issue #3 tracks offline chunking and retrieval tests.

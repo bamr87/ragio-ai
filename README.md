@@ -143,7 +143,7 @@ eval/questions.jsonl  your golden questions
 tests/                offline tests (python -m pytest -q; no Qdrant, Ollama or corpus needed)
 docs/                 constitution, ADRs, amendments; docs/README.md indexes every document
 features/             feature catalog (features.yml)
-tools/                fleet tools vendored from bamr87/bamr87 (docs_index.py)
+tools/                fleet tools vendored from bamr87/bamr87, such as docs_index.py
 ```
 
 ## Documentation
