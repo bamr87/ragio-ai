@@ -87,8 +87,8 @@ function renderSources(list) {
     </div>`).join('');
 }
 function esc(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-// Feed-supplied links: only http(s), never javascript:/data:.
-function safeUrl(u) { try { const url = new URL(u, location.href); return /^https?:$/.test(url.protocol) ? url.href : ''; } catch (_) { return ''; } }
+// Feed-supplied links: only absolute http(s), never javascript:/data:; an empty page_url gets no link.
+function safeUrl(u) { try { const url = new URL(u); return /^https?:$/.test(url.protocol) ? url.href : ''; } catch (_) { return ''; } }
 </script>
 </body>
 </html>
