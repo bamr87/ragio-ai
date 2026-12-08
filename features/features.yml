@@ -48,7 +48,7 @@ features:
     tags: [pipeline, qdrant, llamaindex]
   - id: RAGIO-005
     title: Hybrid RAG with citations
-    description: Ask a question; hybrid retrieval, neighbor expansion and an Ollama LLM return an answer citing episode timestamps (CLI, JSON, SSE), plus retrieval-only search.
+    description: Ask a question; hybrid retrieval, neighbor expansion and an Ollama LLM return an answer citing episode timestamps (CLI, JSON, SSE), plus retrieval-only search. A Qdrant or Ollama outage is a 503 with the reason, or an SSE error event followed by done.
     implemented: true
     status: shipped
     surface: api
@@ -88,7 +88,7 @@ features:
     tags: [eval]
   - id: RAGIO-009
     title: Web app
-    description: FastAPI app and single-page UI to browse episodes and transcripts, ask questions with streamed answers, and play cited clips.
+    description: FastAPI app and single-page UI to browse episodes and transcripts, ask questions with streamed answers, and play cited clips. A failed question shows its error and can be asked again.
     implemented: true
     status: shipped
     surface: ui
