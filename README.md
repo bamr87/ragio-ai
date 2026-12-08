@@ -64,6 +64,10 @@ make serve                        # http://localhost:8000
 | `GET /readyz` | Readiness: `200 {"status":"ok","checks":{"db":"ok","qdrant":"ok"}}` when SQLite answers `SELECT 1` and Qdrant answers within 1 s; otherwise `503` with `"status":"degraded"` and the failing check's error in place of `"ok"`. Ollama is not checked. |
 | `GET /version` | `{"name":"ragio-lab","version":"<release-please version>","commit":"$GIT_SHA","built_at":"$BUILT_AT"}`; `commit` and `built_at` are `null` when the variable is unset. |
 
+### When Qdrant or Ollama is down
+
+`/api/search` and `/api/ask` answer `503` with a JSON `detail` naming the dependency error, for example `{"detail":"a dependency is unavailable: ResponseHandlingException: [Errno 111] Connection refused"}`. Only dependency failures (refused or timed-out connections, a 5xx from Qdrant, an error from Ollama) are a 503: a request that fails validation is still a `422`, and any other error is still a `500`. That includes a 4xx from Qdrant, such as a 404 because nothing has been indexed yet: run `make pipeline`. `/api/ask/stream` has already sent `200` and its headers when retrieval starts, so a failure there, before or during the answer, arrives in the stream as `{"type":"error","message":"…"}` followed by `{"type":"done"}`. The UI shows either kind of error in the answer box and re-enables Ask. `GET /readyz` says which dependency is down.
+
 ## Data model: parent → child
 
 ```
@@ -113,7 +117,7 @@ All knobs are environment variables with defaults in `ragio/config.py` — chunk
 
 ## Evaluation
 
-Put 20–30 questions with known answers in `eval/questions.jsonl` (`python -m ragio search "…"` shows episode ids), then `python -m ragio eval` prints hit@1/3/5. Re-run after every retrieval change.
+Put 20–30 questions with known answers in `eval/questions.jsonl` (`python -m ragio search "…"` shows episode ids), then `python -m ragio eval` prints hit@1/3/5. Re-run after every retrieval change. The file ships with three example questions whose `expect` is the placeholder `REPLACE_WITH_EPISODE_ID`: `eval` skips and counts those rows, and exits with an error until at least one row names a real episode id.
 
 ## A note on the audio-native model
 
@@ -141,6 +145,9 @@ ragio/evaluate.py     retrieval hit-rate
 static/index.html     the UI
 eval/questions.jsonl  your golden questions
 tests/                offline tests (python -m pytest -q; no Qdrant, Ollama or corpus needed)
+docs/                 constitution, ADRs, amendments; docs/README.md indexes every document
+features/             feature catalog (features.yml)
+tools/                fleet tools vendored from bamr87/bamr87, such as docs_index.py
 ```
 
 ## Documentation

@@ -43,12 +43,12 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR4: Merge Whisper segments into retrieval windows (~220 words, ≤120 s, 1-segment overlap) stored in SQLite.
 - FR5: Embed windows into Qdrant with deterministic point ids (`uuid5(episode_id:idx)`) and a payload sufficient to jump to the moment; re-indexing upserts.
 - FR6: Build an optional episode-summary collection (summary, themes, people) for "which episodes are about X?" questions.
-- FR7: Answer questions by hybrid (dense + BM25) retrieval, ±1 neighbor expansion, grouping by episode, and an Ollama LLM prompt that cites evidence labels; available from the CLI, as JSON and as an SSE stream.
-- FR8: Provide retrieval-only search grouped by episode.
+- FR7: Answer questions by hybrid (dense + BM25) retrieval, ±1 neighbor expansion, grouping by episode, and an Ollama LLM prompt that cites evidence labels; available from the CLI, as JSON and as an SSE stream. When Qdrant or Ollama is down, the JSON answer is a `503` that names the reason; a failure in the stream arrives as an `error` event followed by `done`.
+- FR8: Provide retrieval-only search grouped by episode, with the same `503` when a dependency is down.
 - FR9: Serve audio clips for a cited range (ffmpeg cut, cached, ≤10 min).
 - FR10: Answer audio-native questions about a clip (≤3 min) through an optional audio model (Qwen2-Audio via OpenAI-compatible endpoint or transformers).
 - FR11: Measure retrieval hit@1/3/5 against `eval/questions.jsonl`.
-- FR12: Offer a browser UI to browse episodes and timestamped transcripts, ask questions, see sources and play clips.
+- FR12: Offer a browser UI to browse episodes and timestamped transcripts, ask questions, see sources and play clips. A failed question shows its error in the answer box and can be asked again.
 - FR13: Report pipeline progress (episodes per stage).
 
 ### Roadmap (planned)
