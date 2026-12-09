@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file. It is written by [release-please](https://github.com/googleapis/release-please) from the Conventional Commit PR titles, and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Do not edit it by hand.
 
+## [0.2.1](https://github.com/bamr87/ragio-ai/compare/v0.2.0...v0.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **api:** 503 and SSE error events when Qdrant or Ollama is down ([e17c6f1](https://github.com/bamr87/ragio-ai/commit/e17c6f17d0a89dda9eaba8c9a9c816c94781f165))
+* **api:** a Qdrant 4xx is a 500, not an outage ([401ace2](https://github.com/bamr87/ragio-ai/commit/401ace2b62d4768e2d47084c0fdf51788be8155e))
+* **api:** answer 503 and stream an error event when Qdrant or Ollama is down ([0aca56b](https://github.com/bamr87/ragio-ai/commit/0aca56b3791edc3b23181b36c0ebe67b10fc1cbc)), closes [#21](https://github.com/bamr87/ragio-ai/issues/21)
+* **ui:** escape feed fields, label the question input, surface ask errors ([68e805a](https://github.com/bamr87/ragio-ai/commit/68e805ad56280f955b3eabe92f482d18e4d1c29a))
+* **ui:** escape feed fields, label the question input, surface ask errors ([b978ff5](https://github.com/bamr87/ragio-ai/commit/b978ff5a05c355f3a17914f0e201fde379556c68))
+* **ui:** no episode-page link when the episode has no page URL ([9591f23](https://github.com/bamr87/ragio-ai/commit/9591f23b198a8edbe3cd6cf5b2db9f7a31c3825a))
+
 ## [0.2.0](https://github.com/bamr87/ragio-ai/compare/v0.1.0...v0.2.0) (2026-11-18)
 
 
