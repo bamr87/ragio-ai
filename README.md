@@ -81,7 +81,7 @@ Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts 
 ## Query flow (`ragio/rag.py`)
 
 1. Hybrid search (dense + BM25) → top-8 windows
-2. Expand each hit ±1 window from SQLite; merge overlapping ranges within an episode
+2. Expand each hit ±1 window from SQLite; merge overlapping ranges within an episode, up to 10 minutes per passage so each one plays as a single clip
 3. Group by episode, rank by best score
 4. Prompt with labelled evidence `[E3] Title (date) @ 12:04–14:31` and ask the LLM to cite labels
 5. Return answer + sources, each with `clip_url` → `/api/clip?ep=…&start=…&end=…` (ffmpeg, cached)
@@ -109,7 +109,7 @@ Radiolab has ~700+ episodes averaging ~45 min ⇒ roughly **500–600 hours of a
 | `faster-whisper` large-v3 fp16 | RTX 3090/4090 | ~30–50× | ~12–20 h |
 | `faster-whisper` medium.en int8 | CPU only | ~1–2× | weeks — use `--limit` and let it run |
 
-Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours.
+Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours. An episode whose transcription fails is marked `failed` with the reason, and later runs skip it: `python -m ragio transcribe --retry-failed` puts those episodes back in the queue.
 
 ## Configuration
 

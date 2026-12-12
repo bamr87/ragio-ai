@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> None:
     t = sub.add_parser("transcribe", help="run Whisper on downloaded episodes")
     t.add_argument("--limit", type=int, help="transcribe at most N downloaded episodes")
     t.add_argument("--backend", choices=["faster-whisper", "mlx"], help="override RAGIO_WHISPER_BACKEND")
+    t.add_argument("--retry-failed", action="store_true",
+                   help="first put episodes whose transcription failed back in the queue")
     sub.add_parser("chunk", help="merge Whisper segments into retrieval windows")
     i = sub.add_parser("index", help="embed windows into Qdrant")
     i.add_argument("--recreate", action="store_true", help="drop and rebuild the Qdrant collection(s) first")
@@ -47,7 +49,8 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "transcribe":
         from . import config
         from .transcribe import transcribe_pending
-        transcribe_pending(limit=args.limit, backend=args.backend or config.WHISPER_BACKEND)
+        transcribe_pending(limit=args.limit, backend=args.backend or config.WHISPER_BACKEND,
+                           retry_failed=args.retry_failed)
     elif args.cmd == "chunk":
         from .chunk import chunk_pending
         chunk_pending()

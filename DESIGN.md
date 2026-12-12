@@ -58,16 +58,16 @@ episode  id, guid, title, published, description, page_url, audio_url, duration_
 
 - **Qdrant point id** = `uuid5(episode_id:idx)` → re-indexing upserts, never duplicates.
 - **Qdrant payload** = `episode_id, idx, title, published, start, end, page_url` — enough to jump to the moment without a second lookup; the embedded text is prefixed with `Radiolab — <title> (<date>)` so the title contributes to the vector.
-- **Parent context** is *not* stored as a giant node. A hit expands to its ±N neighbors from SQLite at query time, and overlapping expansions inside one episode merge into a single passage. This gives the "auto-merging" effect with one table and no docstore ceremony.
+- **Parent context** is *not* stored as a giant node. A hit expands to its ±N neighbors from SQLite at query time, and overlapping expansions inside one episode merge into a single passage while it still fits one clip (`clips.MAX_CLIP_SECONDS`, 10 min, the longest `/api/clip` cuts); past that the next hit starts a new passage, so every cited passage plays. This gives the "auto-merging" effect with one table and no docstore ceremony.
 - **Second collection, `ragio_episodes`**: one node per episode holding an LLM-written summary + themes + people. Answers the "which episodes are about X?" class of question that segment-level retrieval handles poorly. Built after the first index pass (`index --summaries`).
-- **Pipeline state** is a status column per episode: `catalogued → downloaded → transcribed → chunked → indexed` (or `failed` with the error). Every stage is idempotent and resumable; transcripts are cached as JSON on disk.
+- **Pipeline state** is a status column per episode: `catalogued → downloaded → transcribed → chunked → indexed` (or `failed` with the error). Every stage is idempotent and resumable; transcripts are cached as JSON on disk. A stage never picks up a `failed` episode by itself; `transcribe --retry-failed` puts the episodes whose transcription failed back to `downloaded`.
 
 Why not LlamaIndex's `HierarchicalNodeParser` + `AutoMergingRetriever`? It works, but it needs a persisted docstore alongside Qdrant and hides the timestamp logic. The explicit table is easier to inspect, debug, and evolve (e.g., adding speaker labels later is one column).
 
 ## 5. Query flow
 
 1. **Hybrid retrieval** — dense (`nomic-embed-text`) + BM25 sparse (fastembed) in one Qdrant query, fused server-side. Hybrid matters here: proper nouns (guest names, "HeLa", "Krulwich") are exactly where dense-only search fails.
-2. **Neighbor expansion** — ±1 window from SQLite; merge overlaps.
+2. **Neighbor expansion** — ±1 window from SQLite; merge overlaps, up to 10 min per passage (one playable clip).
 3. **Group by episode**, rank episodes by best passage score.
 4. **Prompt** — evidence blocks labelled `[E3] Title (2019-04-12) @ 12:04–14:31`; the system prompt requires inline labels and forbids answering beyond the evidence.
 5. **Generate** — Ollama; streamed to the UI as SSE (sources arrive first so the UI renders players before the first token).
@@ -154,3 +154,4 @@ Guardrail: generation always shows its sources; creative modes remix *understand
 - Hybrid search from day one: the corpus is name-heavy.
 - Audio model as a tool, not the brain: cost and Ollama compatibility.
 - Env-var configuration, no config framework: single-file spirit of the brief.
+- The ffmpeg CLI decodes audio for faster-whisper, which receives samples rather than a path: faster-whisper 1.2.1 decodes through PyAV with `av.open(metadata_errors=…)`, which PyAV 19 removed, so every fresh install failed every episode. ffmpeg is already required for clips, and the fleet installs dependencies at their latest version, so a ceiling on PyAV was not an option.

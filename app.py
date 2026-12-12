@@ -220,7 +220,7 @@ def _cut(episode_id: str, start: float, end: float, fmt: str = "mp3") -> Path:
 
 @app.get("/api/clip")
 def clip(ep: str, start: float, end: float):
-    _check_window(start, end, 600, "clip")
+    _check_window(start, end, clips.MAX_CLIP_SECONDS, "clip")
     path = _cut(ep, start, end)
     return FileResponse(path, media_type="audio/mpeg", filename=path.name)
 
