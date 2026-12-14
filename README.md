@@ -46,13 +46,15 @@ python -m ragio download
 python -m ragio transcribe        # the long one: see "Compute plan" below
 python -m ragio chunk
 python -m ragio index
-python -m ragio index --summaries # optional parent index (needs the LLM)
+python -m ragio index --summaries # optional parent index (needs the LLM; search/ask don't query it yet, see RAGIO-011)
 
 # 3. serve
 make serve                        # http://localhost:8000
 ```
 
 `python -m ragio status` shows how many episodes are at each stage.
+
+Each stage picks up only the episodes at the status before it (`download` takes `catalogued`, `transcribe` takes `downloaded`, `chunk` takes `transcribed`, `index` takes `chunked`), so rerunning a stage never redoes finished work. That also means `python -m ragio index --recreate` must not be run on an indexed corpus yet: it drops the `ragio_segments` collection and then re-embeds only `chunked` episodes, leaving the collection empty ([#33](https://github.com/bamr87/ragio-ai/issues/33)).
 
 ## Endpoints
 

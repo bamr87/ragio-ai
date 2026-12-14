@@ -2,8 +2,9 @@
 
 Two collections:
   * ragio_segments — one point per timestamp window (child). Hybrid dense+BM25.
-  * ragio_episodes — one point per episode summary (parent). Built with --summaries
-                     once you have an LLM running; answers "which episodes are about X?"
+  * ragio_episodes — one point per episode summary (parent), for "which episodes are about X?".
+                     Built with --summaries once you have an LLM running, from episodes already
+                     `indexed`. Nothing queries it yet: routing questions through it is RAGIO-011.
 
     python -m ragio index [--summaries] [--recreate]
 """
