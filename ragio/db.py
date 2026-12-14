@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS segments (   -- raw Whisper segments (fine-grained ti
     text       TEXT NOT NULL,
     PRIMARY KEY (episode_id, idx)
 );
-CREATE TABLE IF NOT EXISTS windows (    -- child nodes: merged ~200-word timestamp windows
+CREATE TABLE IF NOT EXISTS windows (    -- child nodes: merged ~220-word timestamp windows (RAGIO_WINDOW_WORDS)
     episode_id TEXT NOT NULL,
     idx        INTEGER NOT NULL,
     start      REAL NOT NULL,

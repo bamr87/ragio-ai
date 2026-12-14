@@ -5,7 +5,8 @@ Pipeline for one question:
   2. Expand each hit by ±N neighboring windows from SQLite (parent context)
   3. Merge overlapping ranges (a passage never outgrows one playable clip), group by episode,
      rank episodes by best score
-  4. Build a prompt whose evidence blocks are labelled [E1 @ 12:34–14:02] ...
+  4. Build a prompt whose evidence blocks are labelled `[E1] Title (date) @ 12:34–14:02`; the
+     system prompt asks the LLM to cite them inline as [E1 @ 12:34]
   5. Ask the local LLM; return answer + machine-readable sources (with clip URLs)
 """
 from __future__ import annotations
