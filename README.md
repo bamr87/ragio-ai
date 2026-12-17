@@ -109,7 +109,18 @@ Radiolab has ~700+ episodes averaging ~45 min ⇒ roughly **500–600 hours of a
 | `faster-whisper` large-v3 fp16 | RTX 3090/4090 | ~30–50× | ~12–20 h |
 | `faster-whisper` medium.en int8 | CPU only | ~1–2× | weeks — use `--limit` and let it run |
 
-Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours. An episode whose transcription fails is marked `failed` with the reason, and later runs skip it: `python -m ragio transcribe --retry-failed` puts those episodes back in the queue.
+Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours. An episode whose download or transcription fails is marked `failed` with the reason, and later runs skip it; see [Troubleshooting the pipeline](#troubleshooting-the-pipeline) to retry it.
+
+## Troubleshooting the pipeline
+
+`python -m ragio status` counts the episodes in each state and lists up to 20 failed episodes (`--failed N` for more) with their id, title and error. The error's prefix names the stage that failed and the command that retries it:
+
+| Error starts with | Cause | Retry |
+|---|---|---|
+| `download:` | the MP3 could not be fetched (timeout, 404, network down) | `python -m ragio download --retry-failed` puts those episodes back to `catalogued` and downloads them again |
+| `transcribe:` | Whisper or ffmpeg failed on the audio | `python -m ragio transcribe --retry-failed` puts those episodes back to `downloaded` and transcribes them again |
+
+Each flag requeues only its own stage's failures. The transcript cache in `data/transcripts/` heals itself: a transcript is written to `<id>.json.part` and moved into place only when complete, and a cached `<id>.json` that does not parse (a truncated write from an older version, a full disk) is deleted and the episode transcribed again, so there is no need to delete it by hand.
 
 ## Configuration
 

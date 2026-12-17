@@ -12,6 +12,7 @@ from pathlib import Path
 
 # Resolved from the package, not the working directory, so `eval` works from anywhere.
 DEFAULT_EVAL_FILE = Path(__file__).resolve().parent.parent / "eval" / "questions.jsonl"
+STATUS_FAILED_ROWS = 20
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -21,6 +22,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("catalog", help="parse the RSS feed into SQLite")
     d = sub.add_parser("download", help="download audio for catalogued episodes")
     d.add_argument("--limit", type=int, help="download at most N pending episodes")
+    d.add_argument("--retry-failed", action="store_true",
+                   help="first put episodes whose download failed back in the queue")
     t = sub.add_parser("transcribe", help="run Whisper on downloaded episodes")
     t.add_argument("--limit", type=int, help="transcribe at most N downloaded episodes")
     t.add_argument("--backend", choices=["faster-whisper", "mlx"], help="override RAGIO_WHISPER_BACKEND")
@@ -34,7 +37,9 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("question")
     s = sub.add_parser("search", help="retrieval only, no generation")
     s.add_argument("question")
-    sub.add_parser("status", help="pipeline progress")
+    st = sub.add_parser("status", help="pipeline progress, and the episodes that failed")
+    st.add_argument("--failed", type=int, default=STATUS_FAILED_ROWS, metavar="N",
+                    help=f"list at most N failed episodes with their error (default {STATUS_FAILED_ROWS})")
     e = sub.add_parser("eval", help="retrieval hit-rate against eval/questions.jsonl")
     e.add_argument("--file", default=str(DEFAULT_EVAL_FILE), help="JSONL of {\"q\": ..., \"expect\": [episode ids]}")
 
@@ -45,7 +50,7 @@ def main(argv: list[str] | None = None) -> None:
         build_catalog()
     elif args.cmd == "download":
         from .catalog import download_audio
-        download_audio(limit=args.limit)
+        download_audio(limit=args.limit, retry_failed=args.retry_failed)
     elif args.cmd == "transcribe":
         from . import config
         from .transcribe import transcribe_pending
@@ -73,9 +78,20 @@ def main(argv: list[str] | None = None) -> None:
         with db.tx() as conn:
             rows = conn.execute("SELECT status, COUNT(*) n FROM episodes GROUP BY status").fetchall()
             n_win = conn.execute("SELECT COUNT(*) FROM windows").fetchone()[0]
+            failed = conn.execute(
+                "SELECT id, title, error FROM episodes WHERE status='failed' "
+                "ORDER BY updated_at DESC, id LIMIT ?", (max(args.failed, 0),)
+            ).fetchall()
         for r in rows:
             print(f"{r['status']:>12}: {r['n']}")
         print(f"{'windows':>12}: {n_win}")
+        if failed:
+            n_failed = sum(r["n"] for r in rows if r["status"] == "failed")
+            print(f"\nfailed ({len(failed)} of {n_failed} shown):")
+            for r in failed:
+                print(f"  {r['id']}  {r['title'][:50]}  — {r['error'] or 'no error recorded'}")
+            print("retry: `python -m ragio download --retry-failed` (download: errors), "
+                  "`python -m ragio transcribe --retry-failed` (transcribe: errors)")
     elif args.cmd == "eval":
         from .evaluate import run_eval
         run_eval(args.file)

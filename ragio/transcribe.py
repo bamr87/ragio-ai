@@ -11,6 +11,7 @@ Output: data/transcripts/<episode_id>.json  +  rows in the `segments` table.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -119,6 +120,42 @@ def requeue_failed(conn: sqlite3.Connection) -> int:
     ).rowcount
 
 
+def load_cached_transcript(path: Path) -> dict | None:
+    """The cached transcript at `path`, or None when there is none to trust.
+
+    A file that does not parse or has no segment list (a truncated write from an older version, a
+    disk-full) is deleted, so the episode is transcribed again instead of failing on every retry.
+    """
+    if not path.exists():
+        return None
+    try:
+        result = json.loads(path.read_text())
+        if not isinstance(result, dict) or not isinstance(result.get("segments"), list):
+            raise ValueError("no segment list")
+        if not all(isinstance(s, dict) and {"start", "end", "text"} <= s.keys() for s in result["segments"]):
+            raise ValueError("a segment lacks start, end or text")
+    except (ValueError, UnicodeDecodeError) as exc:
+        print(f"  ! {path.name}: unusable cached transcript ({exc}); transcribing again")
+        path.unlink(missing_ok=True)
+        return None
+    return result
+
+
+def write_transcript(path: Path, result: dict) -> None:
+    """Write `result` as JSON atomically: to `<id>.json.part`, then `os.replace` over `<id>.json`.
+
+    An interrupted or failed write leaves no `<id>.json` behind, so the cache never holds a
+    partial transcript.
+    """
+    tmp = path.with_name(path.name + ".part")
+    try:
+        tmp.write_text(json.dumps(result, ensure_ascii=False))
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def transcribe_pending(limit: int | None = None, backend: str = config.WHISPER_BACKEND,
                        retry_failed: bool = False) -> None:
     with db.tx() as conn:
@@ -132,12 +169,11 @@ def transcribe_pending(limit: int | None = None, backend: str = config.WHISPER_B
         out_path = config.TRANSCRIPT_DIR / f"{ep['id']}.json"
         t0 = time.time()
         try:
-            if out_path.exists():
-                result = json.loads(out_path.read_text())
-            else:
+            result = load_cached_transcript(out_path)
+            if result is None:
                 result = transcribe_file(Path(ep["audio_path"]), backend)
                 result["episode_id"] = ep["id"]
-                out_path.write_text(json.dumps(result, ensure_ascii=False))
+                write_transcript(out_path, result)
             with db.tx() as conn:
                 conn.execute("DELETE FROM segments WHERE episode_id=?", (ep["id"],))
                 conn.executemany(
