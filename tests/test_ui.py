@@ -111,11 +111,14 @@ class TokenTests(unittest.TestCase):
 @unittest.skipUnless(NODE, "Node.js is not installed: the UI's logic tests (tests/ui/) did not run")
 class LogicTests(unittest.TestCase):
     def test_the_node_suite_passes(self) -> None:
-        result = subprocess.run([NODE, "--test", str(REPO / "tests" / "ui" / "core.test.mjs")],
-                                capture_output=True, text=True, timeout=120)
+        # The exit status is the verdict. The reporter is named because the default differs between
+        # Node versions (CI printed "ℹ pass 14" where Node 22 here prints "# pass 14"), and the only
+        # thing read from the output is a test's own name, which every reporter prints.
+        result = subprocess.run(
+            [NODE, "--test", "--test-reporter=tap", str(REPO / "tests" / "ui" / "core.test.mjs")],
+            capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-2000:])
-        self.assertRegex(result.stdout, r"# pass [1-9]\d*")
-        self.assertRegex(result.stdout, r"# fail 0")
+        self.assertIn("segmentAt finds the line being spoken", result.stdout, "the suite ran its tests")
 
     def test_the_browser_and_the_server_write_the_same_citation(self) -> None:
         """Copy citation (static/js/core.js) and `--cite` (ragio/cite.py) must not drift apart."""
