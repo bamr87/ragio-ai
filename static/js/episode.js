@@ -104,6 +104,7 @@ export function render(main, { id, params, ready, restoring }) {
       about, bar, transcript,
       h('p', { class: 'meta provenance' }, 'Transcribed locally with Whisper. Timestamps are from the audio file on this machine; names and rare words may be misheard.'));
     arrive(params, !restoring);
+    onTick({ detail: playerState() });  // already loaded in the player, perhaps paused: mark its line now
   }
 
   function listen(start) {

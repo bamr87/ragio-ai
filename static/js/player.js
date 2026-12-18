@@ -68,7 +68,6 @@ function load(episodeId, start, title) {
     state.pendingStart = start;
     // The #t= media fragment starts the download at that second; loadedmetadata double-checks it.
     audio.src = `/api/episodes/${encodeURIComponent(episodeId)}/audio#t=${start.toFixed(1)}`;
-    audio.playbackRate = store.get('speed', 1);
     el.title.textContent = title || 'Loading…';
     el.caption.textContent = '';
     getTranscript(episodeId).then((doc) => {
@@ -181,17 +180,22 @@ export function initPlayer() {
     el.speed.textContent = `${audio.playbackRate}×`;
     el.speed.setAttribute('aria-label', `Playback speed ${audio.playbackRate}×`);
   };
+  // Loading a new file resets playbackRate to defaultPlaybackRate, so the chosen speed goes in both.
+  const setSpeed = (speed) => { audio.defaultPlaybackRate = speed; audio.playbackRate = speed; };
   el.speed.addEventListener('click', () => {
     const next = SPEEDS[(SPEEDS.indexOf(audio.playbackRate) + 1) % SPEEDS.length];
-    audio.playbackRate = next;
+    setSpeed(next);
     store.set('speed', next);
-    paintSpeed();
   });
   audio.addEventListener('ratechange', paintSpeed);
-  audio.playbackRate = store.get('speed', 1);
+  setSpeed(SPEEDS.includes(store.get('speed', 1)) ? store.get('speed', 1) : 1);
   paintSpeed();
 
   el.seek.addEventListener('pointerdown', () => { state.seeking = true; });
+  // A press released where it started fires no `change`: let go of the bar anyway, after any change has run.
+  for (const type of ['pointerup', 'pointercancel', 'blur']) {
+    el.seek.addEventListener(type, () => setTimeout(() => { state.seeking = false; }, 0));
+  }
   el.seek.addEventListener('input', () => { el.time.textContent = fmtTime(Number(el.seek.value)); });
   el.seek.addEventListener('change', () => {
     state.seeking = false;

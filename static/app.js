@@ -26,6 +26,7 @@ const main = document.getElementById('main-content');
 const scrolls = new Map();  // hash → how far down the reader was, for Back and Forward
 let mounted = null;         // {name, key, hash, handle}
 let linked = false;         // this navigation came from a link, not from Back or Forward
+let focusNext = false;      // put the cursor in the next view's search box (Ctrl+K from elsewhere)
 let stack = null;           // {db, qdrant} as /readyz last reported them; null until known
 
 function route() {
@@ -63,6 +64,8 @@ function route() {
   });
   mounted = { name: target.name, key, hash, handle };
   if (!restore || !handle.async) settle();
+  if (focusNext) handle.focus?.();
+  focusNext = false;
 }
 
 // --- what is running: the header pill, from /readyz -------------------------------------------------
@@ -123,7 +126,7 @@ function initKeyboard() {
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      if (mounted.name === 'search') mounted.handle.focus(); else navigate('#/search');
+      if (mounted.name === 'search') mounted.handle.focus(); else { focusNext = true; navigate('#/search'); }
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
