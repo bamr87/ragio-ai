@@ -32,8 +32,25 @@ def main(argv: list[str] | None = None) -> None:
     i.add_argument("--summaries", action="store_true", help="also build the per-episode summary index (needs LLM)")
     a = sub.add_parser("ask", help="one-shot question from the terminal")
     a.add_argument("question")
-    s = sub.add_parser("search", help="retrieval only, no generation")
+    a.add_argument("--cite", choices=["text", "md", "bibtex", "json"],
+                   help="print the sources as references in this style instead of the plain list")
+    s = sub.add_parser("search", help="retrieval by meaning, no generation (needs Qdrant and Ollama)")
     s.add_argument("question")
+    f = sub.add_parser("find", help="exact-word search over the transcripts (SQLite only)",
+                       description='Words must share a passage. "a phrase", prefix*, a OR b, -excluded. '
+                                   'Put -- before a query that starts with "-".')
+    f.add_argument("query", nargs="?")
+    f.add_argument("--sort", choices=["relevance", "newest", "oldest", "mentions"], default="relevance")
+    f.add_argument("--from", dest="year_from", type=int, metavar="YEAR", help="published in or after YEAR")
+    f.add_argument("--to", dest="year_to", type=int, metavar="YEAR", help="published in or before YEAR")
+    f.add_argument("--episode", help="search one episode id")
+    f.add_argument("--limit", type=int, default=20, help="episodes to show (default 20)")
+    f.add_argument("--per-episode", type=int, default=5, help="hits to show per episode (default 5)")
+    f.add_argument("--json", action="store_true", help="print the full result as JSON")
+    f.add_argument("--rebuild", action="store_true", help="re-read every window into the search index, then exit")
+    tr = sub.add_parser("transcript", help="print one episode's transcript")
+    tr.add_argument("episode_id")
+    tr.add_argument("--format", choices=["txt", "vtt", "srt", "json"], default="txt")
     sub.add_parser("status", help="pipeline progress")
     e = sub.add_parser("eval", help="retrieval hit-rate against eval/questions.jsonl")
     e.add_argument("--file", default=str(DEFAULT_EVAL_FILE), help="JSONL of {\"q\": ..., \"expect\": [episode ids]}")
@@ -63,11 +80,50 @@ def main(argv: list[str] | None = None) -> None:
         from .rag import ask
         out = ask(args.question)
         print(out["answer"], "\n")
-        for s in out["sources"]:
-            print(f"  [{s['label']}] {s['title']} @ {s['start_hms']}–{s['end_hms']}  {s['page_url']}")
+        if args.cite:
+            from .cite import references
+            refs = references(out["sources"], args.cite)
+            print(refs if isinstance(refs, str) else json.dumps(refs, indent=2, ensure_ascii=False))
+        else:
+            for s in out["sources"]:
+                print(f"  [{s['label']}] {s['title']} @ {s['start_hms']}–{s['end_hms']}  {s['page_url']}")
     elif args.cmd == "search":
         from .rag import search
         print(json.dumps(search(args.question), indent=2))
+    elif args.cmd == "find":
+        from . import db, textsearch
+        if args.rebuild:
+            with db.tx() as conn:
+                db.rebuild_fts(conn)
+            print("find: search index rebuilt")
+            return
+        if not args.query:
+            p.error("find needs a query (or --rebuild)")
+        try:
+            out = textsearch.find(args.query, sort=args.sort, year_from=args.year_from, year_to=args.year_to,
+                                  episode=args.episode, limit=args.limit, per_episode=args.per_episode)
+        except (textsearch.QueryError, textsearch.Unavailable) as exc:
+            raise SystemExit(f"find: {exc}") from exc
+        if args.json:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+            return
+        print(f"{out['total']} passages in {out['episodes_total']} episodes")
+        for ep in out["episodes"]:
+            print(f"\n{ep['title']} ({ep['published']})  {ep['n']} passages  [{ep['episode_id']}]")
+            for hit in ep["hits"]:
+                print(f"  {hit['start_hms']:>8}  {hit['snippet']}")
+    elif args.cmd == "transcript":
+        from . import transcript
+        doc = transcript.load(args.episode_id)
+        if doc is None:
+            raise SystemExit(f"transcript: unknown episode {args.episode_id}")
+        if args.format == "json":
+            print(json.dumps(doc, indent=2, ensure_ascii=False))
+        elif not doc["paragraphs"]:
+            raise SystemExit(f"transcript: episode {args.episode_id} is not transcribed yet "
+                             f"(status: {doc['episode']['status']})")
+        else:
+            print(transcript.render(doc, args.format), end="")
     elif args.cmd == "status":
         from . import db
         with db.tx() as conn:

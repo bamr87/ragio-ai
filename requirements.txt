@@ -12,6 +12,7 @@ qdrant-client>=1.13           # 1.13 added check_compatibility, which the /ready
 fastembed>=0.4               # BM25 sparse vectors for hybrid search
 # --- app ---
 fastapi>=0.115
+starlette>=0.39               # 0.39 made FileResponse answer Range requests, which is how the player seeks
 uvicorn[standard]>=0.30
 pydantic>=2
 # --- optional: in-process audio-native model (deep listen) ---
