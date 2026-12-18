@@ -88,13 +88,17 @@ features:
     tags: [eval]
   - id: RAGIO-009
     title: Web app
-    description: FastAPI app and single-page UI to browse episodes and transcripts, ask questions with streamed answers, and play cited clips. A failed question shows its error and can be asked again.
+    description: FastAPI app and a single-page UI with four views. Ask streams an answer whose citations play their source; Search finds passages by exact words or by meaning; Episodes lists the catalog with pipeline progress; an episode page is its transcript. One player follows you between views. Light and dark, keyboard shortcuts, and a header that says whether the vector stack is up. A failed question shows its error and can be asked again.
     implemented: true
     status: shipped
     surface: ui
     link: app.py
-    docs: DESIGN.md
-    prd: [FR12, FR7, FR9, FR10]
+    docs: README.md
+    prd: [FR12, FR7, FR8, FR9, FR10, FR13]
+    tests: [tests/test_ui.py, tests/ui/core.test.mjs, tests/test_outages.py]
+    verified:
+      date: 2026-12-18
+      by: agent
     tags: [fastapi, ui]
   - id: RAGIO-010
     title: "index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.j"
@@ -168,3 +172,40 @@ features:
     prd: ["§1.1"]
     surface: docs
     docs: "docs/constitution.md"
+  - id: RAGIO-018
+    title: Citation export and deep links
+    description: Take a cited moment out of the app as plain text, Markdown, BibTeX or JSON, built from the title, date, time range and episode page and never from transcript text. The UI copies a citation, a Markdown citation or a link that opens the transcript at that second; POST /api/ask takes `cite`, and `ragio ask --cite` prints the references.
+    implemented: true
+    status: shipped
+    surface: api
+    link: ragio/cite.py
+    docs: README.md
+    prd: [FR20]
+    tests: [tests/test_citations.py, tests/test_ui.py]
+    tags: [citations]
+  # RAGIO-019 / FR21 are reserved for multiple podcast sources (issue #27).
+  - id: RAGIO-020
+    title: Transcript reader and synced player
+    description: Read an episode as timestamped paragraphs while its own audio plays. The line being spoken is marked and followed, any line starts playback, a word can be found throughout, a selection is copied as a quotation with its citation, and ?t= opens the page at a second. The transcript is also served as plain text, WebVTT and SRT, and the audio answers Range requests.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/episode.js
+    docs: README.md
+    prd: [FR22, FR12]
+    tests: [tests/test_transcript.py, tests/test_ui.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-18
+      by: agent
+    tags: [ui, transcripts, audio]
+  - id: RAGIO-021
+    title: Exact-word transcript search
+    description: Find the passages where the words were said, with phrases, prefixes, OR and exclusions, grouped by episode, each hit starting at the segment that says it, plus passages per year. An SQLite FTS5 index kept in step by triggers, so it answers with Qdrant and Ollama off. GET /api/find, `ragio find` and the UI's Search view.
+    implemented: true
+    status: shipped
+    surface: api
+    link: ragio/textsearch.py
+    docs: docs/adr/0002-sqlite-fts5-for-exact-word-search.md
+    prd: [FR23, NFR1]
+    tests: [tests/test_find.py]
+    tags: [search, sqlite]
