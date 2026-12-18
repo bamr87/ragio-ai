@@ -18,6 +18,7 @@ from llama_index.core import Settings
 from . import config, db
 from .clips import MAX_CLIP_SECONDS
 from .index import load_index
+from .transcript import fmt_ts
 
 
 @dataclass
@@ -42,12 +43,6 @@ class EpisodeHit:
     page_url: str
     score: float
     passages: list[Passage] = field(default_factory=list)
-
-
-def fmt_ts(seconds: float) -> str:
-    s = int(seconds)
-    h, m, sec = s // 3600, (s % 3600) // 60, s % 60
-    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
 
 
 _retriever = None

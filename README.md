@@ -6,24 +6,28 @@ A fully local AI engine whose knowledge base is **every Radiolab episode** — a
 
 ```
 RSS feed ──► catalog (SQLite) ──► download MP3 ──► Whisper (local) ──► windows ──► Qdrant (LlamaIndex)
-                                                                                        │
-              browser ◄── FastAPI ◄── Ollama LLM ◄── hybrid retrieval + neighbor expansion
-                            │
-                            └── ffmpeg clip ──► (optional) Qwen2-Audio "deep listen"
+                                                                          │              │
+                                                                 SQLite FTS5 index       │
+                                                                          │              │
+ browser ◄── FastAPI ◄── transcripts + audio · exact-word search ◄────────┘              │
+                │    ◄── Ollama LLM ◄── hybrid retrieval + neighbor expansion ◄──────────┘
+                └── ffmpeg clip ──► (optional) Qwen2-Audio "deep listen"
 ```
+
+![The Ask view: a streamed answer whose citations play their source, with the player and its live caption at the bottom](docs/assets/ui/ask--desktop.png)
 
 ## Stack
 
 | Layer | Choice | Why |
 |---|---|---|
 | Audio ingestion | **Whisper** via `faster-whisper` (Linux/NVIDIA/CPU) or `mlx-whisper` (Apple Silicon) | word-level timestamps, VAD to skip music beds, fully offline |
-| Catalog / docstore | **SQLite** | pipeline state per episode; full text of every segment + window; parent/neighbor lookups |
+| Catalog / docstore | **SQLite** | pipeline state per episode; full text of every segment + window; parent/neighbor lookups; an FTS5 index for exact-word search |
 | Vectors | **Qdrant** (Docker, local) | hybrid dense + BM25 in one collection, payload filters, survives restarts |
 | RAG framework | **LlamaIndex** | Qdrant + Ollama integrations, retriever abstraction, evaluators |
 | Embeddings | `nomic-embed-text` via **Ollama** | one runtime for embeddings and generation |
 | Brain | `qwen2.5:14b` (or `llama3.1:8b`) via **Ollama** | text answers with citations |
 | Deep listen (optional) | **Qwen2-Audio-7B-Instruct** on the retrieved clip | questions about tone, music, sound design |
-| App | **FastAPI**, single `app.py` + one static HTML page | JSON + SSE streaming, clip serving |
+| App | **FastAPI**, single `app.py` + one static page (`static/`: HTML, one stylesheet, ES modules, no build step) | JSON + SSE streaming, transcripts, seekable audio, clip serving |
 
 ## Quick start
 
@@ -40,6 +44,7 @@ ollama pull nomic-embed-text && ollama pull qwen2.5:14b
 # 1. first taste: 3 episodes end-to-end
 make pipeline
 python -m ragio ask "What does Radiolab say about the placebo effect?"
+python -m ragio find '"placebo effect"'   # exact words: needs neither Qdrant nor Ollama
 
 # 2. the whole archive (resumable — rerun any stage any time)
 python -m ragio download
@@ -54,6 +59,49 @@ make serve                        # http://localhost:8000
 
 `python -m ragio status` shows how many episodes are at each stage.
 
+## The web UI
+
+`make serve` and open <http://localhost:8000>. One page, four views, and one player that follows you between them:
+
+| View | What it does |
+| --- | --- |
+| **Ask** | Streams an answer written only from retrieved passages. Each citation is a button that plays its source; each source can be played, read in its transcript, or copied as a citation. The answer stays while you visit a transcript. |
+| **Search** | *Exact words* finds every passage where the words were said, as you type, with passages per year as a timeline that filters. *By meaning* finds passages about them. Every hit starts at the second it was said. |
+| **Episodes** | The catalog and how far the pipeline has taken each episode, filtered by title or stage. A failed episode shows its error. |
+| **An episode** | Its transcript, read while its own audio plays: the line being spoken is marked and kept in view, and any line starts playback. Find a word, copy a selection as a quotation with its citation, or download the transcript as text, WebVTT or SRT. |
+
+![An episode page: the transcript follows the audio, and a found phrase is marked](docs/assets/ui/transcript--desktop.png)
+
+Every moment has a link: `/#/episode/<id>?t=754` opens that transcript at 12:34 with the player cued there, and a search keeps its query, mode, order and year in the URL. The header says what is running: **Ready**, or **Words only** when Qdrant is down. Light or dark follows the system until you choose; `?` lists the keyboard shortcuts. The page loads nothing from the network. The screenshots show an invented corpus, not Radiolab's.
+
+## Search: by words or by meaning
+
+*By meaning* (`python -m ragio search`, `GET /api/search`) is hybrid retrieval in Qdrant with the query embedded by Ollama, so it needs both running. *Exact words* (`python -m ragio find`, `GET /api/find`) is an FTS5 index in the SQLite file and needs nothing else:
+
+| Query | Finds passages with |
+| --- | --- |
+| `placebo effect` | both words, anywhere in the same passage (a retrieval window, about 220 words) |
+| `"placebo effect"` | the exact phrase, even where Whisper split it across two segments |
+| `placeb*` | any word starting with `placeb` |
+| `crispr OR cas9` | either word |
+| `memory -sleep` | `memory`, but not `sleep` |
+
+Words match by stem and without accents: `placebos` finds "placebo", `cafe` finds "café". Results are grouped by episode, and each hit starts at the Whisper segment that says it. `--sort relevance|mentions|newest|oldest`, `--from YEAR`, `--to YEAR`, `--episode ID` and `--json` shape the output (the API: `sort`, `year_from`, `year_to`, `episode`, `limit`, `offset`, `per_episode`); `years` in the response counts passages per year. Put `--` before a CLI query that starts with `-`.
+
+Triggers keep the index in step with the windows, and a database chunked before the index existed is indexed when it is first opened ([ADR 0002](docs/adr/0002-sqlite-fts5-for-exact-word-search.md)). After a manual `VACUUM`, run `python -m ragio find --rebuild`.
+
+## Transcripts and citations
+
+```bash
+python -m ragio transcript <episode_id>                 # plain text, [mm:ss] before each paragraph
+python -m ragio transcript <episode_id> --format vtt    # or srt, or json
+python -m ragio ask "…" --cite bibtex                   # the sources as references: text | md | bibtex | json
+```
+
+`GET /api/episodes/{id}/transcript` returns the transcript as paragraphs of timestamped segments, or as a file with `?format=txt|vtt|srt`. `GET /api/episodes/{id}/audio` serves the downloaded episode and answers Range requests, so a player seeks to a second without fetching the hour before it. It is the file the timestamps were measured on; feeds stitch different ads into each download.
+
+`POST /api/ask` with `"cite": "text" | "md" | "bibtex" | "json"` adds `references`, built from `sources`; without `cite` the response is unchanged. A citation names the show, the episode, its date, the time range and the episode page (`Radiolab, "Placebo" (2007-05-18), 12:34–14:02, https://…`) and never carries transcript text. The UI's Copy citation and Copy Markdown write the same strings; Copy link gives the deep link.
+
 ## Endpoints
 
 `make serve` serves the UI at `/` and the JSON API under `/api/`; [DESIGN.md § 6](DESIGN.md#6-api-fastapi-apppy) lists every route. Three operational probes sit beside them. They need no authentication and are sent with `Cache-Control: no-store`, so a container health check or a monitor can poll them:
@@ -66,7 +114,7 @@ make serve                        # http://localhost:8000
 
 ### When Qdrant or Ollama is down
 
-`/api/search` and `/api/ask` answer `503` with a JSON `detail` naming the dependency error, for example `{"detail":"a dependency is unavailable: ResponseHandlingException: [Errno 111] Connection refused"}`. Only dependency failures (refused or timed-out connections, a 5xx from Qdrant, an error from Ollama) are a 503: a request that fails validation is still a `422`, and any other error is still a `500`. That includes a 4xx from Qdrant, such as a 404 because nothing has been indexed yet: run `make pipeline`. `/api/ask/stream` has already sent `200` and its headers when retrieval starts, so a failure there, before or during the answer, arrives in the stream as `{"type":"error","message":"…"}` followed by `{"type":"done"}`. The UI shows either kind of error in the answer box and re-enables Ask. `GET /readyz` says which dependency is down.
+`/api/find`, transcripts and audio need neither and keep answering. `/api/search` and `/api/ask` answer `503` with a JSON `detail` naming the dependency error, for example `{"detail":"a dependency is unavailable: ResponseHandlingException: [Errno 111] Connection refused"}`. Only dependency failures (refused or timed-out connections, a 5xx from Qdrant, an error from Ollama) are a 503: a request that fails validation is still a `422`, and any other error is still a `500`. That includes a 4xx from Qdrant, such as a 404 because nothing has been indexed yet: run `make pipeline`. `/api/ask/stream` has already sent `200` and its headers when retrieval starts, so a failure there, before or during the answer, arrives in the stream as `{"type":"error","message":"…"}` followed by `{"type":"done"}`. The UI shows either kind of error in the answer box and re-enables Ask. `GET /readyz` says which dependency is down.
 
 ## Data model: parent → child
 
@@ -88,7 +136,7 @@ Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts 
 
 ## Troubleshooting clips
 
-The UI plays every source from `/api/clip`, and `/api/listen` cuts the same kind of clip for the audio model. When a cut can't be served, both say why:
+The UI plays the episode's own audio, which needs no ffmpeg. `/api/clip` cuts a cited range into a standalone MP3 (each source and hit carries its `clip_url`), and `/api/listen` cuts one for the audio model. When a cut can't be served, both say why:
 
 | Status | Means | Do |
 | --- | --- | --- |
@@ -134,18 +182,26 @@ The licence does not cover Radiolab's content. The audio and transcripts belong 
 ```
 app.py                FastAPI app (all endpoints)
 ragio/config.py       env-driven settings
-ragio/db.py           SQLite schema + docstore helpers
+ragio/db.py           SQLite schema + docstore helpers; the FTS5 search index and its triggers
 ragio/catalog.py      RSS → episodes; MP3 download
 ragio/transcribe.py   Whisper backends → transcripts JSON + segments
 ragio/chunk.py        segments → windows
 ragio/index.py        LlamaIndex + Qdrant (segments + episode summaries)
 ragio/rag.py          retrieve / expand / prompt / answer
+ragio/textsearch.py   exact-word search over the transcripts (SQLite FTS5)
+ragio/transcript.py   a transcript as paragraphs, plain text, WebVTT or SRT
+ragio/cite.py         citations: text, Markdown, BibTeX, JSON
 ragio/clips.py        ffmpeg clips + audio-native "deep listen"
 ragio/evaluate.py     retrieval hit-rate
-static/index.html     the UI
+static/index.html     the UI's page: header, player bar, shortcuts dialog
+static/app.css        its stylesheet: one token block (light and dark), then components
+static/app.js         the shell: routes #/ask, #/search, #/episodes, #/episode/<id>
+static/js/            one module per view, the player, and core.js (pure logic, unit-tested)
 eval/questions.jsonl  your golden questions
 tests/                offline tests (python -m pytest -q; no Qdrant, Ollama or corpus needed)
+tests/ui/             the UI's logic tests (node --test, run from pytest by tests/test_ui.py)
 docs/                 constitution, ADRs, amendments; docs/README.md indexes every document
+docs/assets/ui/       screenshots of the UI on an invented corpus
 features/             feature catalog (features.yml)
 tools/                fleet tools vendored from bamr87/bamr87, such as docs_index.py
 ```
