@@ -46,13 +46,14 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR7: Answer questions by hybrid (dense + BM25) retrieval, ±1 neighbor expansion, grouping by episode, and an Ollama LLM prompt that cites evidence labels; available from the CLI, as JSON and as an SSE stream. When Qdrant or Ollama is down, the JSON answer is a `503` that names the reason; a failure in the stream arrives as an `error` event followed by `done`.
 - FR8: Provide retrieval-only search grouped by episode, with the same `503` when a dependency is down.
 - FR9: Serve audio clips for a cited range (ffmpeg cut, cached, ≤10 min).
-- FR10: Answer audio-native questions about a clip (≤3 min) through an optional audio model (Qwen2-Audio via OpenAI-compatible endpoint or transformers).
+- FR10: Answer audio-native questions about a clip (≤3 min) through an optional audio model (Qwen2-Audio via OpenAI-compatible endpoint or transformers), from the API and, when one is configured (`GET /api/capabilities`), from words selected in a transcript in the UI.
 - FR11: Measure retrieval hit@1/3/5 against `eval/questions.jsonl`.
 - FR12: Offer a browser UI to browse episodes and timestamped transcripts, ask questions, see sources and play clips. A failed question shows its error in the answer box and can be asked again.
 - FR13: Report pipeline progress (episodes per stage).
 - FR20: Export a timestamped citation for any cited moment as plain text, Markdown, BibTeX or JSON, built only from the show, the episode's title and date, the time range and the public episode page, never from transcript text. `POST /api/ask` returns them as `references` when `cite` names a style and is otherwise unchanged; `python -m ragio ask --cite` prints them; the UI copies a citation, a Markdown citation, or a link that opens the transcript at that second (`#/episode/{id}?t=<seconds>`) ([#26](https://github.com/bamr87/ragio-ai/issues/26)).
-- FR22: Serve every transcribed episode to read and to hear together. `GET /api/episodes/{id}/transcript` returns the transcript as timestamped paragraphs of Whisper segments, or as plain text, WebVTT or SRT (also `python -m ragio transcript`); `GET /api/episodes/{id}/audio` serves the downloaded file and answers HTTP Range requests. In the UI the line being spoken is marked and kept in view, any line starts playback from its second, and one player carries on across views with the words being spoken.
+- FR22: Serve every transcribed episode to read and to hear together. `GET /api/episodes/{id}/transcript` returns the transcript as timestamped paragraphs of Whisper segments, or as plain text, WebVTT or SRT (also `python -m ragio transcript`); `GET /api/episodes/{id}/audio` serves the downloaded file and answers HTTP Range requests. In the UI the line being spoken is marked and kept in view, any line starts playback from its second, and one player carries on across views with the words being spoken. Where the transcribe stage cached Whisper's word timings, `?words=true` adds them and the UI goes down to the word: the word being spoken is lit, a click plays from the word under it, and a selected quotation is cited from its first word's second to its last.
 - FR23: Search the transcripts by exact words without Qdrant or Ollama. An SQLite FTS5 index over the retrieval windows, kept in step by triggers, answers words that share a passage, quoted phrases, prefixes, `OR` and exclusions; results are grouped by episode, each hit starts at the segment that says it, and passages are counted per year of publication (`GET /api/find`, `python -m ragio find`, and the UI's Search view beside search by meaning).
+- FR24: Keep a notebook of saved moments in the browser, saved from an answer's sources, a search hit, a transcript selection or the player, each with the reader's note, reorderable, and exported as Markdown (quotation or excerpt, note, citation and a link back), BibTeX or JSON, and imported from JSON. Nothing is sent to a server.
 
 ### Roadmap (planned)
 
@@ -106,6 +107,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [RAGIO-019](features/features.yml) | Multiple podcast sources | planned | [`PRD.md`](PRD.md) | FR21 |
 | [RAGIO-020](features/features.yml) | Transcript reader and synced player | shipped | [`static/js/episode.js`](static/js/episode.js) · [`README.md`](README.md) | FR22, FR12 |
 | [RAGIO-021](features/features.yml) | Exact-word transcript search | shipped | [`ragio/textsearch.py`](ragio/textsearch.py) · [`docs/adr/0002-sqlite-fts5-for-exact-word-search.md`](docs/adr/0002-sqlite-fts5-for-exact-word-search.md) | FR23, NFR1 |
+| [RAGIO-022](features/features.yml) | Research notebook | shipped | [`static/js/notebook.js`](static/js/notebook.js) · [`README.md`](README.md) | FR24 |
 
 **Requirement → feature trace**
 
@@ -141,4 +143,5 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | FR21 | RAGIO-019 |
 | FR22 | RAGIO-020 |
 | FR23 | RAGIO-021 |
+| FR24 | RAGIO-022 |
 <!-- features:end -->

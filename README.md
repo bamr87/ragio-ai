@@ -61,18 +61,19 @@ make serve                        # http://localhost:8000
 
 ## The web UI
 
-`make serve` and open <http://localhost:8000>. One page, four views, and one player that follows you between them:
+`make serve` and open <http://localhost:8000>. One page, five views, and one player that follows you between them:
 
 | View | What it does |
 | --- | --- |
 | **Ask** | Streams an answer written only from retrieved passages. Each citation is a button that plays its source; each source can be played, read in its transcript, or copied as a citation. The answer stays while you visit a transcript. |
 | **Search** | *Exact words* finds every passage where the words were said, as you type, with passages per year as a timeline that filters. *By meaning* finds passages about them. Every hit starts at the second it was said. |
 | **Episodes** | The catalog and how far the pipeline has taken each episode, filtered by title or stage. A failed episode shows its error. |
-| **An episode** | Its transcript, read while its own audio plays: the line being spoken is marked and kept in view, and any line starts playback. Find a word, copy a selection as a quotation with its citation, or download the transcript as text, WebVTT or SRT. |
+| **An episode** | Its transcript, read while its own audio plays: the line being spoken is marked and kept in view, and where Whisper timed the words, the word too; a click plays from the word under it. Select words to copy them as a timed quotation, save them, or, with an audio model configured, ask about the sound. Download the transcript as text, WebVTT or SRT. |
+| **Notebook** | Moments saved from answers, hits, selections or the player (`s`), each with your note. Reorder, play, export as Markdown, BibTeX or JSON, import JSON. Kept in this browser only. |
 
 ![An episode page: the transcript follows the audio, and a found phrase is marked](docs/assets/ui/transcript--desktop.png)
 
-Every moment has a link: `/#/episode/<id>?t=754` opens that transcript at 12:34 with the player cued there, and a search keeps its query, mode, order and year in the URL. The header says what is running: **Ready**, or **Words only** when Qdrant is down. Light or dark follows the system until you choose; `?` lists the keyboard shortcuts. The page loads nothing from the network. The screenshots show an invented corpus, not Radiolab's.
+Every moment has a link: `/#/episode/<id>?t=754` opens that transcript at 12:34, cued. The header shows **Ready**, or **Words only** when Qdrant is down. `?` lists the keyboard shortcuts. The page loads nothing from the network. The screenshots show an invented corpus, not Radiolab's.
 
 ## Search: by words or by meaning
 
@@ -86,7 +87,7 @@ Every moment has a link: `/#/episode/<id>?t=754` opens that transcript at 12:34 
 | `crispr OR cas9` | either word |
 | `memory -sleep` | `memory`, but not `sleep` |
 
-Words match by stem and without accents: `placebos` finds "placebo", `cafe` finds "café". Results are grouped by episode, and each hit starts at the Whisper segment that says it. `--sort relevance|mentions|newest|oldest`, `--from YEAR`, `--to YEAR`, `--episode ID` and `--json` shape the output (the API: `sort`, `year_from`, `year_to`, `episode`, `limit`, `offset`, `per_episode`); `years` in the response counts passages per year. Put `--` before a CLI query that starts with `-`.
+Words match by stem and without accents (`placebos` finds "placebo"). Hits are grouped by episode and start at the segment that says them. `--sort relevance|mentions|newest|oldest`, `--from YEAR`, `--to YEAR`, `--episode ID` and `--json` shape the output; the API takes the same. Put `--` before a query that starts with `-`.
 
 Triggers keep the index in step with the windows, and a database chunked before the index existed is indexed when it is first opened ([ADR 0002](docs/adr/0002-sqlite-fts5-for-exact-word-search.md)). After a manual `VACUUM`, run `python -m ragio find --rebuild`.
 
@@ -98,7 +99,7 @@ python -m ragio transcript <episode_id> --format vtt    # or srt, or json
 python -m ragio ask "…" --cite bibtex                   # the sources as references: text | md | bibtex | json
 ```
 
-`GET /api/episodes/{id}/transcript` returns the transcript as paragraphs of timestamped segments, or as a file with `?format=txt|vtt|srt`. `GET /api/episodes/{id}/audio` serves the downloaded episode and answers Range requests, so a player seeks to a second without fetching the hour before it. It is the file the timestamps were measured on; feeds stitch different ads into each download.
+`GET /api/episodes/{id}/transcript` returns the transcript as paragraphs of timestamped segments (`&words=true` adds Whisper's word timings), or as a file with `?format=txt|vtt|srt`. `GET /api/episodes/{id}/audio` serves the downloaded episode and answers Range requests, so a player seeks to a second without fetching the hour before it. It is the file the timestamps were measured on; feeds stitch different ads into each download.
 
 `POST /api/ask` with `"cite": "text" | "md" | "bibtex" | "json"` adds `references`, built from `sources`; without `cite` the response is unchanged. A citation names the show, the episode, its date, the time range and the episode page (`Radiolab, "Placebo" (2007-05-18), 12:34–14:02, https://…`) and never carries transcript text. The UI's Copy citation and Copy Markdown write the same strings; Copy link gives the deep link.
 
