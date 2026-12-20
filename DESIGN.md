@@ -73,7 +73,7 @@ Why not LlamaIndex's `HierarchicalNodeParser` + `AutoMergingRetriever`? It works
 1. **Hybrid retrieval** — dense (`nomic-embed-text`) + BM25 sparse (fastembed) in one Qdrant query, fused server-side. Hybrid matters here: proper nouns (guest names, "HeLa", "Krulwich") are exactly where dense-only search fails.
 2. **Neighbor expansion** — ±1 window from SQLite; merge overlaps, up to 10 min per passage (one playable clip).
 3. **Group by episode**, rank episodes by best passage score.
-4. **Prompt** — evidence blocks labelled `[E3] Title (2019-04-12) @ 12:04–14:31`; the system prompt requires inline labels and forbids answering beyond the evidence.
+4. **Prompt** — evidence blocks labelled `[E3] Title (2019-04-12) @ 12:04–14:31`; the system prompt requires inline labels and forbids answering beyond the evidence. The evidence is a ranked prefix cut at a 24k-character budget: passages go in ranking order until the first that does not fit, and labels are given only to kept passages, so they run `E1..En` without gaps.
 5. **Generate** — Ollama; streamed to the UI as SSE (sources arrive first so the UI renders players before the first token).
 6. **Sources** — each carries `clip_url → /api/clip?ep&start&end` (ffmpeg cut, cached, ±0.5 s pad) and the episode page URL.
 
@@ -171,7 +171,7 @@ Guardrail: generation always shows its sources; creative modes remix *understand
 | Whisper hallucination on music/silence ("Thanks for watching") | VAD filter on; `condition_on_previous_text=False`; drop windows with < 20 words |
 | Proper-noun misspellings in transcripts | hybrid BM25 helps partially; Phase 2: build an alias list from episode descriptions and inject as Whisper `initial_prompt` |
 | Feed only exposes recent episodes | check `catalog` count vs radiolab.org; supplement with archived feed snapshots if needed |
-| Ollama context overflow with many passages | prompt builder caps evidence at 24k chars; `RAGIO_LLM_CONTEXT=16384` set explicitly |
+| Ollama context overflow with many passages | prompt builder caps evidence at 24k chars, as a ranked prefix (nothing ranked below a passage that did not fit); `RAGIO_LLM_CONTEXT=16384` set explicitly |
 | A browser seeking in a variable-bitrate MP3 without a seek table can land a few seconds off, so the marked line would lead or trail the audio | podcast feeds serve constant-bitrate files in practice; `/api/clip` cuts with ffmpeg and stays exact, and every source and hit carries its `clip_url`. Not yet measured on real episodes |
 | Copyright | personal research use only; nothing redistributed; clips served locally |
 | Exact-word index out of step with `windows` after a manual `VACUUM` (ADR 0002) | nothing in the pipeline vacuums; `python -m ragio find --rebuild` re-reads every window |
