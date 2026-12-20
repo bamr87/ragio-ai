@@ -428,6 +428,10 @@ mark { padding: 0 0.1em; border-radius: 2px; background: var(--color-mark); colo
 .seg.is-target { animation: target 2.4s var(--ease); }
 @keyframes target { 0%, 55% { box-shadow: 0 2px 0 var(--color-warning); background: var(--color-speaking); } 100% { box-shadow: 0 2px 0 transparent; } }
 mark.is-current { outline: 2px solid var(--color-ink); outline-offset: 1px; }
+/* The word being spoken, where Whisper timed the words: painted by the CSS Custom Highlight API. */
+::highlight(ragio-word) { background-color: var(--color-accent); color: var(--color-accent-ink); text-decoration-line: underline; }
+.selection-tools { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.selection-time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .provenance { margin-top: var(--space-5); max-width: var(--measure); padding-left: calc(4.25rem + var(--space-3)); }
 
 /* --- player ------------------------------------------------------------------------------------ */
@@ -513,6 +517,7 @@ kbd { padding: 0.1em 0.45em; border: 1px solid var(--color-border-strong); borde
 @media (forced-colors: active) {
   .timeline-fill, .pipeline-part, .swatch, .badge::before, .status-dot { background: CanvasText; forced-color-adjust: none; }
   .seg.is-speaking, mark { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  ::highlight(ragio-word) { background-color: Mark; color: MarkText; }
   .button, .chip, .stage, .play-button, .cite { border: 1px solid ButtonText; }
 }
 

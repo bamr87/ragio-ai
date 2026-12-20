@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import {
   answerMarkdown, buildHash, citeMarkdown, citeQuote, citeStart, citeText, findInSegments, findMatches,
   fmtDuration, fmtTime, highlightParts, momentHash, parseAnswer, parseRoute, parseTime, safeUrl,
-  segmentAt, statusCounts, yearSeries,
+  segmentAt, statusCounts, wordAt, wordFrom, wordTo, yearSeries,
 } from '../../static/js/core.js';
 
 const SOURCE = {
@@ -138,4 +138,13 @@ test('yearSeries fills the silent years so time reads evenly', () => {
 test('statusCounts', () => {
   const counts = statusCounts([{ status: 'indexed' }, { status: 'indexed' }, { status: 'failed' }]);
   assert.deepEqual([counts.indexed, counts.failed, counts.catalogued], [2, 1, 0]);
+});
+
+test('word timings: the spoken word, and the word under a click or a selection', () => {
+  // "will, or is it decided?" as ragio/transcript.py align_words returns it
+  const words = [[5, 6, 0, 5], [6, 7, 6, 8], [7, 8, 9, 11], [8.5, 9, 12, 14], [9, 10, 15, 23]];
+  assert.deepEqual([4.9, 5, 5.9, 6, 8.2, 8.4, 9.9, 10.3, 10.31, 99].map((t) => wordAt(words, t)), [-1, 0, 0, 1, 2, -1, 4, 4, -1, -1]);
+  assert.equal(wordAt([], 3), -1);
+  assert.deepEqual([0, 4, 5, 6, 13, 22, 23, 40].map((o) => wordFrom(words, o)), [0, 0, 1, 1, 3, 4, 4, 4]);
+  assert.deepEqual([0, 1, 5, 6, 7, 14, 23].map((o) => wordTo(words, o)), [0, 0, 0, 0, 1, 3, 4]);
 });

@@ -150,6 +150,34 @@ export function segmentAt(segments, time) {
   return found;
 }
 
+// Word timings: a segment may carry `words`, [[start, end, from, to], ...] in seconds and in
+// character offsets into its text (ragio/transcript.py align_words).
+
+/**
+ * The word being spoken at `time`: the last one that has started, held for `hold` seconds after
+ * it ends so the highlight does not flicker between words. -1 before the first word or in a pause.
+ */
+export function wordAt(words, time, hold = 0.3) {
+  let lo = 0, hi = words.length - 1, found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (words[mid][0] <= time) { found = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  return found >= 0 && time <= words[found][1] + hold ? found : -1;
+}
+
+/** The word at or after character `offset`: where a click or a selection's start lands. */
+export function wordFrom(words, offset) {
+  const i = words.findIndex((word) => word[3] > offset);
+  return i < 0 ? words.length - 1 : i;
+}
+
+/** The word at or before character `offset`: where a selection's end lands. */
+export function wordTo(words, offset) {
+  for (let i = words.length - 1; i >= 0; i -= 1) if (words[i][2] < offset) return i;
+  return 0;
+}
+
 /** [start, end) ranges where `needle` occurs in `text`, ignoring case. */
 export function findMatches(text, needle) {
   const wanted = needle.trim();

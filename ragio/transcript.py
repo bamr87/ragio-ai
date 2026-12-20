@@ -1,19 +1,30 @@
 """The transcript as a document: an episode's Whisper segments read back as paragraphs, and
 rendered as plain text, WebVTT or SRT.
 
-Everything here reads SQLite only (no Qdrant, no Ollama, no LlamaIndex import), so a transcript
-can be read, followed along with the audio and exported while the rest of the stack is down.
+Everything here reads SQLite and the cached transcript JSON only (no Qdrant, no Ollama, no
+LlamaIndex import), so a transcript can be read, followed along with the audio and exported
+while the rest of the stack is down.
 
     python -m ragio transcript <episode_id> [--format txt|vtt|srt|json]
 
 The windows in SQLite overlap by one segment (they are retrieval units), so a readable
 transcript is built from the segments instead: each one appears exactly once.
+
+Word timings: SQLite keeps each segment's text and times, and Whisper's per-word times stay in
+data/transcripts/<episode_id>.json, written by the transcribe stage. `load(..., words=True)` reads
+them back and attaches them to each segment as [start, end, from, to]: seconds, and the word's
+character range in the segment's text, so a reader can light up the word being spoken and seek
+to the word under a click. A segment whose words cannot be matched to its text gets none.
 """
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
 
-from . import db
+from . import config, db
+
+log = logging.getLogger("ragio.transcript")
 
 FORMATS = ("json", "txt", "vtt", "srt")
 MEDIA_TYPES = {"txt": "text/plain", "vtt": "text/vtt", "srt": "application/x-subrip"}
@@ -68,11 +79,13 @@ def _paragraph(segments: list[dict]) -> dict:
             "start_hms": fmt_ts(segments[0]["start"]), "segments": segments}
 
 
-def load(episode_id: str) -> dict | None:
+def load(episode_id: str, words: bool = False) -> dict | None:
     """The episode and its transcript, or None for an unknown episode.
 
     An episode that is not transcribed yet has no paragraphs; its `status` says how far the
-    pipeline got. `has_audio` is whether the downloaded file is on disk to play.
+    pipeline got. `has_audio` is whether the downloaded file is on disk to play. With `words`,
+    each segment whose word timings are known carries them (see `attach_words`), and
+    `word_timings` counts those segments.
     """
     with db.tx() as conn:
         ep = db.get_episode(conn, episode_id)
@@ -83,8 +96,69 @@ def load(episode_id: str) -> dict | None:
     episode = {key: ep[key] for key in ("id", "title", "published", "duration_sec", "page_url",
                                         "status", "error", "description", "summary")}
     episode["has_audio"] = bool(audio) and Path(audio).is_file()
-    return {"episode": episode, "paragraphs": paragraphs(segments), "segments": len(segments),
-            "words": sum(len(seg["text"].split()) for seg in segments)}
+    doc = {"episode": episode, "paragraphs": paragraphs(segments), "segments": len(segments),
+           "words": sum(len(seg["text"].split()) for seg in segments)}
+    if words:
+        doc["word_timings"] = attach_words(segments, _cached_segments(episode_id))
+    return doc
+
+
+def _cached_segments(episode_id: str) -> list | None:
+    """The segments of the transcript JSON the transcribe stage cached, or None if there is none."""
+    path = config.TRANSCRIPT_DIR / f"{episode_id}.json"
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        log.warning("word timings unavailable for %s: %s", episode_id, exc)
+        return None
+    segments = cached.get("segments") if isinstance(cached, dict) else None
+    return segments if isinstance(segments, list) else None
+
+
+def attach_words(segments: list[dict], cached: list | None) -> int:
+    """Give each segment the word timings of the cached segment at the same index; return how many got them.
+
+    A cached segment is used only if its text is the segment's text (the cache and SQLite were
+    written from the same run). Each word is then found in that text in order, which yields its
+    character range; Whisper's word tokens carry their own leading space and punctuation. If a
+    word is not where the next one should be, the segment gets no words rather than wrong ones.
+    """
+    if not cached:
+        return 0
+    matched = 0
+    for seg in segments:
+        source = cached[seg["idx"]] if 0 <= seg["idx"] < len(cached) else None
+        if not isinstance(source, dict) or str(source.get("text", "")).strip() != seg["text"]:
+            continue
+        aligned = align_words(seg["text"], source.get("words") or [])
+        if aligned:
+            seg["words"] = aligned
+            matched += 1
+    return matched
+
+
+def align_words(text: str, words: list) -> list[list] | None:
+    """[[start, end, from, to], ...] for Whisper's words in `text`, or None when they do not fit it."""
+    out, cursor = [], 0
+    try:
+        for word in words:
+            token = str(word["w"]).strip()
+            start, end = float(word["s"]), float(word["e"])
+            if not token:
+                continue
+            at = text.find(token, cursor)
+            # Only blanks may lie between one word and the next: anything else means a mismatch.
+            if at < 0 or text[cursor:at].strip():
+                return None
+            cursor = at + len(token)
+            out.append([round(start, 2), round(max(end, start), 2), at, cursor])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not out or text[cursor:].strip():
+        return None
+    return out
 
 
 def render(doc: dict, fmt: str) -> str:

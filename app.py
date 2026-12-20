@@ -9,8 +9,8 @@ Endpoints
   GET  /version               {"name","version","commit","built_at"}: release-please version, $GIT_SHA, $BUILT_AT
   GET  /api/episodes          catalog with pipeline status
   GET  /api/episodes/{id}     one episode + its windows (the retrieval units)
-  GET  /api/episodes/{id}/transcript?format=json|txt|vtt|srt
-                              the transcript as timestamped paragraphs, or as a text or subtitle file
+  GET  /api/episodes/{id}/transcript?format=json|txt|vtt|srt&words=true
+                              the transcript as timestamped paragraphs (with word timings), or as a file
   GET  /api/episodes/{id}/audio
                               the downloaded episode audio; answers Range requests, so a player can seek
   GET  /api/find?q=           exact-word search (SQLite FTS5): works without Qdrant or Ollama
@@ -166,13 +166,14 @@ def episode(episode_id: str):
 
 
 @app.get("/api/episodes/{episode_id}/transcript")
-def episode_transcript(episode_id: str, format: Literal["json", "txt", "vtt", "srt"] = "json"):
+def episode_transcript(episode_id: str, format: Literal["json", "txt", "vtt", "srt"] = "json", words: bool = False):
     """The transcript as paragraphs of timestamped segments, or as a text or subtitle file.
 
     An episode that is not transcribed yet answers JSON with no paragraphs (its `status` says how
     far the pipeline got) and 404 for the file formats, which would otherwise be empty files.
+    `words=true` adds Whisper's word timings to each segment that has them (JSON only).
     """
-    doc = transcript.load(episode_id)
+    doc = transcript.load(episode_id, words=words and format == "json")
     if doc is None:
         raise HTTPException(404, "unknown episode")
     if format == "json":

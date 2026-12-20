@@ -27,7 +27,7 @@ const el = {};
 /** The transcript document for an episode, fetched once per page load. */
 export function getTranscript(episodeId) {
   if (!transcripts.has(episodeId)) {
-    const pending = api(`/api/episodes/${encodeURIComponent(episodeId)}/transcript`);
+    const pending = api(`/api/episodes/${encodeURIComponent(episodeId)}/transcript`, { params: { words: 'true' } });
     pending.catch(() => transcripts.delete(episodeId));  // a failure may be retried
     transcripts.set(episodeId, pending);
     if (transcripts.size > 6) transcripts.delete(transcripts.keys().next().value);

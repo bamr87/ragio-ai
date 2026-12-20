@@ -4,13 +4,52 @@
 // you scroll yourself), and the audio follows the words (select any line to hear it). ?t=754 opens
 // the page at that second, which is what every citation and search hit links to; ?q= highlights
 // a word throughout.
+//
+// Where Whisper's word timings are known, it goes down to the word: the word being spoken is lit
+// (with the CSS Custom Highlight API, so the transcript's DOM is never rewritten for it), a click
+// plays from the word under the pointer, and a quotation is timed from its first word to its last.
 
-import { citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, safeUrl, segmentAt } from './core.js';
+import {
+  citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, safeUrl, segmentAt, wordAt, wordFrom, wordTo,
+} from './core.js';
 import { momentUrl } from './components.js';
 import { cueMoment, getTranscript, playMoment, playerState } from './player.js';
 import { copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint } from './ui.js';
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ']);
+const WORD_HIGHLIGHT = 'ragio-word';
+
+/** The text node and offset at character `offset` of an element's text, or null past its end. */
+function textPosition(el, offset) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let left = offset;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (left <= node.length) return { node, offset: left };
+    left -= node.length;
+  }
+  return null;
+}
+
+/** How many characters of an element's text come before a DOM position inside it. */
+function charOffset(el, node, offset) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+/** The DOM position under the pointer: caretPositionFromPoint where it exists, else the WebKit name. */
+function caretAt(x, y) {
+  if (document.caretPositionFromPoint) {
+    const at = document.caretPositionFromPoint(x, y);
+    return at && { node: at.offsetNode, offset: at.offset };
+  }
+  if (document.caretRangeFromPoint) {
+    const at = document.caretRangeFromPoint(x, y);
+    return at && { node: at.startContainer, offset: at.startOffset };
+  }
+  return null;
+}
 
 export function render(main, { id, params, ready, restoring }) {
   let doc = null;
@@ -20,7 +59,11 @@ export function render(main, { id, params, ready, restoring }) {
   let follow = true;
   let matches = 0;     // how many times the find text occurs
   let current = -1;    // which occurrence is selected
+  let raf = 0;         // the animation frame that moves the word highlight while audio plays
+  let lit = '';        // "segment:word" that is lit, so a frame that changes nothing does nothing
   const tools = {};
+  const wordHighlight = typeof Highlight === 'function' && CSS.highlights ? new Highlight() : null;
+  if (wordHighlight) CSS.highlights.set(WORD_HIGHLIGHT, wordHighlight);
   const body = h('div', {}, spinner('Loading the transcript…'));
   main.append(h('a', { class: 'back-link', href: '#/episodes' }, icon('back'), 'All episodes'), body);
 
@@ -74,11 +117,14 @@ export function render(main, { id, params, ready, restoring }) {
     tools.next = h('button', { class: 'icon-button', type: 'button', 'aria-label': 'Next match', disabled: true, onclick: () => step(1) }, icon('down'));
     tools.follow = h('button', { class: 'toggle', type: 'button', 'aria-pressed': 'true',
       title: 'Keep the line being spoken in view', onclick: () => setFollow(!follow, true) }, 'Follow audio');
-    tools.quote = h('button', { class: 'button', type: 'button', hidden: true, onclick: copyQuote }, icon('quote'), 'Copy quote with citation');
+    // Shown while text in the transcript is selected: what can be done with a quotation.
+    tools.selection = h('div', { class: 'selection-tools', role: 'group', 'aria-label': 'Selected text', hidden: true },
+      h('span', { class: 'meta selection-time', 'aria-live': 'polite' }),
+      h('button', { class: 'button', type: 'button', onclick: copyQuote }, icon('quote'), 'Copy quote with citation'));
     const bar = h('div', { class: 'transcript-tools' },
       h('label', { class: 'sr-only', for: 'find-input' }, 'Find in this transcript'),
       h('div', { class: 'find' }, icon('search'), tools.find, tools.count, tools.prev, tools.next),
-      tools.quote, tools.follow);
+      tools.follow, tools.selection);
 
     spans = [];
     const transcript = h('article', { class: 'transcript', 'aria-label': 'Transcript' }, doc.paragraphs.map((para) =>
@@ -95,7 +141,7 @@ export function render(main, { id, params, ready, restoring }) {
     transcript.addEventListener('click', (event) => {
       const span = event.target.closest('.seg');
       if (!span || !ep.has_audio || !getSelection().isCollapsed) return;  // selecting text is not asking to play
-      listen(segments[Number(span.dataset.i)].start);
+      listen(timeAt(span, event.clientX, event.clientY));
     });
     tools.transcript = transcript;
 
@@ -110,6 +156,14 @@ export function render(main, { id, params, ready, restoring }) {
   function listen(start) {
     setFollow(true);
     playMoment({ episodeId: id, start, title: doc.episode.title });
+  }
+
+  /** When the word under the pointer is spoken; the line's start where words are not timed. */
+  function timeAt(span, x, y) {
+    const segment = segments[Number(span.dataset.i)];
+    const caret = segment.words && caretAt(x, y);
+    if (!caret || !span.contains(caret.node)) return segment.start;
+    return segment.words[wordFrom(segment.words, charOffset(span, caret.node, caret.offset))][0];
   }
 
   /** Apply ?t= and ?q=: go to the second, mark the word. Runs on first load and on every new link here. */
@@ -161,6 +215,8 @@ export function render(main, { id, params, ready, restoring }) {
       at += texts.length;
     }
     tools.prev.disabled = tools.next.disabled = matches < 2;
+    lit = '';  // the spans' text nodes were replaced: the lit word's range points at old ones
+    paintWord();
     if (!wanted) { tools.count.textContent = ''; return; }
     if (!matches) { tools.count.textContent = 'No matches'; return; }
     // Coming from a search hit, start at the mention nearest that second rather than the first one.
@@ -194,7 +250,37 @@ export function render(main, { id, params, ready, restoring }) {
     if (on && jump && speaking >= 0) bring(spans[speaking]);
   }
 
+  /** Light the word being spoken, if words are timed and the player is in this episode. */
+  function paintWord() {
+    if (!wordHighlight || !spans.length) return;
+    const { episodeId, time } = playerState();
+    const i = episodeId === id ? segmentAt(segments, time) : -1;
+    const words = i >= 0 ? segments[i].words : null;
+    const w = words ? wordAt(words, time) : -1;
+    const key = w >= 0 ? `${i}:${w}` : '';
+    if (key === lit) return;
+    lit = key;
+    wordHighlight.clear();
+    if (w < 0) return;
+    const from = textPosition(spans[i], words[w][2]), to = textPosition(spans[i], words[w][3]);
+    if (!from || !to) return;
+    const range = new Range();
+    range.setStart(from.node, from.offset);
+    range.setEnd(to.node, to.offset);
+    wordHighlight.add(range);
+  }
+
+  // timeupdate comes four times a second and a word lasts about a third of one, so while the audio
+  // plays the word is moved on every frame; a pause or a seek paints it once, from the tick.
+  function frame() {
+    raf = 0;
+    paintWord();
+    const { episodeId, playing } = playerState();
+    if (playing && episodeId === id) raf = requestAnimationFrame(frame);
+  }
+
   function onTick(event) {
+    if (wordHighlight && !raf) raf = requestAnimationFrame(frame);
     const { episodeId, index, playing } = event.detail;
     const now = episodeId === id ? index : -1;
     if (now === speaking || !spans.length) return;
@@ -224,20 +310,40 @@ export function render(main, { id, params, ready, restoring }) {
     const first = segOf(range.startContainer) || inRange[0];
     const last = segOf(range.endContainer) || inRange[inRange.length - 1];
     if (!first || !last) return null;
-    return { text: selection.toString(), first: segments[Number(first.dataset.i)], last: segments[Number(last.dataset.i)] };
+    // Timed from the first selected word to the last where words are timed, else line to line.
+    const a = segments[Number(first.dataset.i)], b = segments[Number(last.dataset.i)];
+    let start = a.start, end = b.end;
+    if (a.words && first.contains(range.startContainer)) {
+      start = a.words[wordFrom(a.words, charOffset(first, range.startContainer, range.startOffset))][0];
+    }
+    if (b.words && last.contains(range.endContainer)) {
+      end = b.words[wordTo(b.words, charOffset(last, range.endContainer, range.endOffset))][1];
+    }
+    return { text: selection.toString(), start, end: Math.max(start, end) };
   }
 
-  const onSelection = () => { if (tools.quote) tools.quote.hidden = !selected(); };
+  /** The citation fields of the selected words: this episode, and their time range. */
+  function selectionSource(picked) {
+    const ep = doc.episode;
+    const end = Math.floor(picked.end) > Math.floor(picked.start) ? fmtTime(picked.end) : '';
+    return { episode_id: id, title: ep.title, published: ep.published, page_url: safeUrl(ep.page_url),
+      start: picked.start, end: picked.end, start_hms: fmtTime(picked.start), end_hms: end };
+  }
+
+  function onSelection() {
+    if (!tools.selection) return;
+    const picked = selected();
+    tools.selection.hidden = !picked;
+    if (picked) {
+      const source = selectionSource(picked);
+      tools.selection.firstElementChild.textContent = source.end_hms ? `${source.start_hms}–${source.end_hms}` : source.start_hms;
+    }
+  }
 
   function copyQuote() {
     const picked = selected();
     if (!picked) return;
-    const ep = doc.episode;
-    const sameLine = picked.first === picked.last;
-    copyText(citeQuote(picked.text, {
-      title: ep.title, published: ep.published, page_url: safeUrl(ep.page_url),
-      start_hms: fmtTime(picked.first.start), end_hms: sameLine ? '' : fmtTime(picked.last.end),
-    }), 'Quote and citation copied');
+    copyText(citeQuote(picked.text, selectionSource(picked)), 'Quote and citation copied');
   }
 
   document.addEventListener('ragio:tick', onTick);
@@ -264,6 +370,8 @@ export function render(main, { id, params, ready, restoring }) {
     focus: () => tools.find?.focus(),
     update: ({ params: next }) => { params = next; if (doc) arrive(next); },
     destroy: () => {
+      cancelAnimationFrame(raf);
+      if (wordHighlight) CSS.highlights.delete(WORD_HIGHLIGHT);
       document.removeEventListener('ragio:tick', onTick);
       document.removeEventListener('selectionchange', onSelection);
       removeEventListener('wheel', stopFollowing);

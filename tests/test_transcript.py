@@ -207,6 +207,95 @@ class AudioTests(TranscriptTestCase):
         self.assertEqual((unknown.status_code, unknown.json()["detail"]), (404, "unknown episode"))
 
 
+def whisper_words(text: str, start: float, end: float) -> list[dict]:
+    """Word tokens as faster-whisper writes them: a leading space, punctuation attached, even times."""
+    tokens = text.split()
+    step = (end - start) / len(tokens)
+    return [{"w": " " + token, "s": round(start + i * step, 2), "e": round(start + (i + 1) * step, 2)}
+            for i, token in enumerate(tokens)]
+
+
+class AlignWordsTests(unittest.TestCase):
+    def test_each_word_gets_its_times_and_its_place_in_the_text(self) -> None:
+        text = "will, or is it decided?"
+        self.assertEqual(transcript.align_words(text, whisper_words(text, 5, 10)), [
+            [5.0, 6.0, 0, 5], [6.0, 7.0, 6, 8], [7.0, 8.0, 9, 11], [8.0, 9.0, 12, 14], [9.0, 10.0, 15, 23]])
+        for start, end, a, b in transcript.align_words(text, whisper_words(text, 5, 10)):
+            self.assertEqual(text[a:b], text[a:b].strip())
+
+    def test_words_that_do_not_spell_the_text_give_nothing(self) -> None:
+        text = "Do we really have free"
+        for words in (
+            whisper_words("Do we truly have free", 0, 5),          # a different word
+            whisper_words("Do we really have", 0, 4),              # text left over at the end
+            whisper_words("Do really we have free", 0, 5),         # out of order
+            [{"w": " Do", "s": 0}],                                # a key missing
+            [{"w": " Do", "s": "soon", "e": 1}],                   # not a number
+            [],
+        ):
+            with self.subTest(words=[w.get("w") for w in words]):
+                self.assertIsNone(transcript.align_words(text, words))
+
+    def test_an_end_before_the_start_is_clamped(self) -> None:
+        self.assertEqual(transcript.align_words("Hi.", [{"w": " Hi.", "s": 3.0, "e": 2.5}]), [[3.0, 3.0, 0, 3]])
+
+
+class WordTimingTests(TranscriptTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.transcripts = self.tmp / "transcripts"
+        self.transcripts.mkdir()
+        patcher = mock.patch.object(config, "TRANSCRIPT_DIR", self.transcripts)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def cache(self, episode_id: str, segments: list[dict]) -> None:
+        cached = [{"start": s["start"], "end": s["end"], "text": s["text"],
+                   "words": whisper_words(s["text"], s["start"], s["end"])} for s in segments]
+        (self.transcripts / f"{episode_id}.json").write_text(json.dumps({"episode_id": episode_id, "segments": cached}))
+
+    def will_segments(self) -> list[dict]:
+        ep = next(ep for ep in corpus.EPISODES if ep["id"] == "ep-will")
+        return [{"start": float(a), "end": float(b), "text": t} for a, b, t in ep["segments"]]
+
+    def test_words_are_attached_when_asked_for(self) -> None:
+        self.cache("ep-will", self.will_segments())
+        doc = self.client.get("/api/episodes/ep-will/transcript", params={"words": "true"}).json()
+        self.assertEqual(doc["word_timings"], 4)
+        first = doc["paragraphs"][0]["segments"][0]
+        self.assertEqual(first["text"], "Do we really have free")
+        self.assertEqual(first["words"][0], [0.0, 1.0, 0, 2])
+        self.assertEqual(first["words"][-1], [4.0, 5.0, 18, 22])
+
+    def test_without_words_the_response_is_unchanged(self) -> None:
+        self.cache("ep-will", self.will_segments())
+        doc = self.client.get("/api/episodes/ep-will/transcript").json()
+        self.assertNotIn("word_timings", doc)
+        self.assertNotIn("words", doc["paragraphs"][0]["segments"][0])
+        text = self.client.get("/api/episodes/ep-will/transcript", params={"format": "txt", "words": "true"})
+        self.assertEqual(text.status_code, 200)
+        self.assertTrue(text.text.startswith("Free Will & Fate\n"))
+
+    def test_a_segment_whose_cached_text_differs_gets_no_words(self) -> None:
+        segments = self.will_segments()
+        segments[1] = {**segments[1], "text": "will, or was it decided?"}   # the cache is from another run
+        self.cache("ep-will", segments)
+        doc = transcript.load("ep-will", words=True)
+        got = [("words" in seg) for p in doc["paragraphs"] for seg in p["segments"]]
+        self.assertEqual(got, [True, False, True, True])
+        self.assertEqual(doc["word_timings"], 3)
+
+    def test_no_cache_a_corrupt_cache_or_a_short_cache_is_not_an_error(self) -> None:
+        self.assertEqual(transcript.load("ep-will", words=True)["word_timings"], 0)
+        (self.transcripts / "ep-will.json").write_text('{"segments": [')
+        with self.assertLogs("ragio.transcript", level="WARNING"):
+            self.assertEqual(transcript.load("ep-will", words=True)["word_timings"], 0)
+        self.cache("ep-will", self.will_segments()[:2])
+        self.assertEqual(transcript.load("ep-will", words=True)["word_timings"], 2)
+        (self.transcripts / "ep-will.json").write_text('["not", "an", "object"]')
+        self.assertEqual(transcript.load("ep-will", words=True)["word_timings"], 0)
+
+
 class TranscriptCliTests(TranscriptTestCase):
     def run_cli(self, *argv: str) -> str:
         out = io.StringIO()
