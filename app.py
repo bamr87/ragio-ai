@@ -7,6 +7,7 @@ Endpoints
   GET  /healthz               liveness: {"status":"ok"}; touches neither SQLite nor Qdrant
   GET  /readyz                readiness: SQLite + Qdrant checks → 200 "ok" or 503 "degraded"
   GET  /version               {"name","version","commit","built_at"}: release-please version, $GIT_SHA, $BUILT_AT
+  GET  /api/capabilities      what this server is set up to do: deep listen, exact-word search
   GET  /api/episodes          catalog with pipeline status
   GET  /api/episodes/{id}     one episode + its windows (the retrieval units)
   GET  /api/episodes/{id}/transcript?format=json|txt|vtt|srt&words=true
@@ -142,6 +143,23 @@ def version() -> JSONResponse:
         "commit": os.environ.get("GIT_SHA") or None,
         "built_at": os.environ.get("BUILT_AT") or None,
     }, headers=NO_STORE)
+
+
+@app.get("/api/capabilities")
+def capabilities() -> dict:
+    """What this server is set up to do, for a client deciding which controls to offer.
+
+    Read from configuration and the SQLite build, so it answers instantly and touches no service:
+    `deep_listen` says an audio model is configured, not that it is running.
+    """
+    with db.tx():  # opening the database is what learns whether FTS5 is there
+        pass
+    return {
+        "deep_listen": clips.listen_enabled(),
+        "deep_listen_max_seconds": clips.MAX_LISTEN_SECONDS,
+        "clip_max_seconds": clips.MAX_CLIP_SECONDS,
+        "exact_word_search": db.fts_error() is None,
+    }
 
 
 @app.get("/api/episodes")
@@ -310,9 +328,14 @@ def clip(ep: str, start: float, end: float):
 
 @app.post("/api/listen")
 def listen(req: ListenRequest):
-    _check_window(req.start, req.end, 180, "deep-listen clips")
+    """Ask the audio model about a clip: 501 when none is configured, 503 when it does not answer."""
+    _check_window(req.start, req.end, clips.MAX_LISTEN_SECONDS, "deep-listen clips")
     wav = _cut(req.episode_id, req.start, req.end, fmt="wav")
     try:
         return {"answer": clips.listen(wav, req.prompt)}
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc)) from exc
+    except Exception as exc:
+        if _is_outage(exc):
+            raise _unavailable(exc) from exc
+        raise

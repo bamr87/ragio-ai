@@ -13,8 +13,9 @@ import {
   citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, safeUrl, segmentAt, wordAt, wordFrom, wordTo,
 } from './core.js';
 import { momentUrl } from './components.js';
+import { openListen } from './listen.js';
 import { cueMoment, getTranscript, playMoment, playerState } from './player.js';
-import { copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint } from './ui.js';
+import { capabilities, copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint } from './ui.js';
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ']);
 const WORD_HIGHLIGHT = 'ragio-word';
@@ -121,6 +122,11 @@ export function render(main, { id, params, ready, restoring }) {
     tools.selection = h('div', { class: 'selection-tools', role: 'group', 'aria-label': 'Selected text', hidden: true },
       h('span', { class: 'meta selection-time', 'aria-live': 'polite' }),
       h('button', { class: 'button', type: 'button', onclick: copyQuote }, icon('quote'), 'Copy quote with citation'));
+    capabilities().then(({ deep_listen: on }) => {
+      if (on && ep.has_audio) {
+        tools.selection.append(h('button', { class: 'button', type: 'button', onclick: listenClosely }, icon('ear'), 'Ask about the sound'));
+      }
+    });
     const bar = h('div', { class: 'transcript-tools' },
       h('label', { class: 'sr-only', for: 'find-input' }, 'Find in this transcript'),
       h('div', { class: 'find' }, icon('search'), tools.find, tools.count, tools.prev, tools.next),
@@ -338,6 +344,11 @@ export function render(main, { id, params, ready, restoring }) {
       const source = selectionSource(picked);
       tools.selection.firstElementChild.textContent = source.end_hms ? `${source.start_hms}–${source.end_hms}` : source.start_hms;
     }
+  }
+
+  function listenClosely() {
+    const picked = selected();
+    if (picked) openListen(selectionSource(picked));
   }
 
   function copyQuote() {

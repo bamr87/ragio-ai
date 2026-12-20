@@ -22,6 +22,13 @@ from . import config, db
 
 # The longest clip /api/clip cuts. rag.py keeps every cited passage within it, so each source plays.
 MAX_CLIP_SECONDS = 600
+# The longest clip deep listen sends to the audio model (/api/listen).
+MAX_LISTEN_SECONDS = 180
+
+
+def listen_enabled() -> bool:
+    """Whether an audio model is configured for deep listen (RAGIO_AUDIO_BACKEND is not `none`)."""
+    return config.AUDIO_LLM_BACKEND in ("openai-compatible", "transformers")
 
 
 class FfmpegMissing(RuntimeError):

@@ -52,6 +52,8 @@ const ICONS = {
   moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
   auto: 'M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18',
   quote: 'M5 17v-5a5 5 0 0 1 5-5M14 17v-5a5 5 0 0 1 5-5M5 12h4v5H5zM14 12h4v5h-4z',
+  ear: 'M7 10a5 5 0 0 1 10 0c0 3-3 3.5-3 6.5a2.5 2.5 0 0 1-5 0M10 10a2 2 0 0 1 4 0',
+  bookmark: 'M7 4h10v16l-5-3.5L7 20z',
 };
 
 export function icon(name, { filled = false } = {}) {
@@ -110,6 +112,28 @@ export async function request(path, { params, ...init } = {}) {
 
 export async function api(path, options) {
   return (await request(path, options)).json();
+}
+
+/** What this server is set up to do (GET /api/capabilities), asked once per page load. */
+let capabilitiesOnce = null;
+export function capabilities() {
+  if (!capabilitiesOnce) {
+    capabilitiesOnce = api('/api/capabilities').catch(() => {
+      capabilitiesOnce = null;  // ask again next time
+      return {};
+    });
+  }
+  return capabilitiesOnce;
+}
+
+/** A modal dialog, added to the page while open and removed when closed (Escape closes it). */
+export function modal(label, ...children) {
+  const dialog = h('dialog', { class: 'dialog', 'aria-label': label }, children);
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
 }
 
 // --- toast: the one polite announcer ----------------------------------------------------------------
