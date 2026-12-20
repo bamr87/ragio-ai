@@ -50,11 +50,9 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR11: Measure retrieval hit@1/3/5 against `eval/questions.jsonl`.
 - FR12: Offer a browser UI to browse episodes and timestamped transcripts, ask questions, see sources and play clips. A failed question shows its error in the answer box and can be asked again.
 - FR13: Report pipeline progress (episodes per stage).
-- FR20: Export a timestamped citation for any cited moment as plain text, Markdown, BibTeX or JSON, built only from the show, the episode's title and date, the time range and the public episode page, never from transcript text. `POST /api/ask` returns them as `references` when `cite` names a style and is otherwise unchanged; `python -m ragio ask --cite` prints them; the UI copies a citation, a Markdown citation, or a link that opens the transcript at that second (`#/episode/{id}?t=<seconds>`).
+- FR20: Export a timestamped citation for any cited moment as plain text, Markdown, BibTeX or JSON, built only from the show, the episode's title and date, the time range and the public episode page, never from transcript text. `POST /api/ask` returns them as `references` when `cite` names a style and is otherwise unchanged; `python -m ragio ask --cite` prints them; the UI copies a citation, a Markdown citation, or a link that opens the transcript at that second (`#/episode/{id}?t=<seconds>`) ([#26](https://github.com/bamr87/ragio-ai/issues/26)).
 - FR22: Serve every transcribed episode to read and to hear together. `GET /api/episodes/{id}/transcript` returns the transcript as timestamped paragraphs of Whisper segments, or as plain text, WebVTT or SRT (also `python -m ragio transcript`); `GET /api/episodes/{id}/audio` serves the downloaded file and answers HTTP Range requests. In the UI the line being spoken is marked and kept in view, any line starts playback from its second, and one player carries on across views with the words being spoken.
 - FR23: Search the transcripts by exact words without Qdrant or Ollama. An SQLite FTS5 index over the retrieval windows, kept in step by triggers, answers words that share a passage, quoted phrases, prefixes, `OR` and exclusions; results are grouped by episode, each hit starts at the segment that says it, and passages are counted per year of publication (`GET /api/find`, `python -m ragio find`, and the UI's Search view beside search by meaning).
-
-FR21 is not used above: it is reserved for multiple podcast sources (issue #27).
 
 ### Roadmap (planned)
 
@@ -64,6 +62,7 @@ FR21 is not used above: it is reserved for multiple podcast sources (issue #27).
 - FR17: Phase 4: creative modes and an episode/people/themes knowledge graph
 - FR18: Phase 5: speaker diarization attached to transcript segments
 - FR19: Export pipeline metrics and traces over OTLP to bamr87/fleet-observe
+- FR21: Catalog, index and filter episodes from more than one podcast feed, with a source id on every episode and index payload and Radiolab as the default source ([#27](https://github.com/bamr87/ragio-ai/issues/27))
 
 ### Non-functional
 
@@ -95,15 +94,16 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [RAGIO-007](features/features.yml) | Deep listen | partial | [`ragio/clips.py`](ragio/clips.py) · [`README.md`](README.md) | FR10 |
 | [RAGIO-008](features/features.yml) | Retrieval evaluation | shipped | [`ragio/evaluate.py`](ragio/evaluate.py) · [`DESIGN.md`](DESIGN.md) | FR11 |
 | [RAGIO-009](features/features.yml) | Web app | shipped | [`app.py`](app.py) · [`README.md`](README.md) | FR12, FR7, FR8, FR9, FR10, FR13 |
-| [RAGIO-010](features/features.yml) | index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.j | planned | [`DESIGN.md`](DESIGN.md) | FR14 |
-| [RAGIO-011](features/features.yml) | route questions to candidate episodes via the summary collection befor | planned | [`DESIGN.md`](DESIGN.md) | FR15 |
-| [RAGIO-012](features/features.yml) | GPU deep-listen mode re-transcribing cited ranges with a larger Whispe | planned | [`DESIGN.md`](DESIGN.md) | FR16 |
-| [RAGIO-013](features/features.yml) | creative modes and an episode/people/themes knowledge graph | planned | [`DESIGN.md`](DESIGN.md) | FR17 |
-| [RAGIO-014](features/features.yml) | speaker diarization attached to transcript segments | planned | [`DESIGN.md`](DESIGN.md) | FR18 |
+| [RAGIO-010](features/features.yml) | Full archive indexed at eval hit@5 ≥ 0.85 | planned | [`DESIGN.md`](DESIGN.md) | FR14 |
+| [RAGIO-011](features/features.yml) | Episode routing via the summary collection | planned | [`DESIGN.md`](DESIGN.md) | FR15 |
+| [RAGIO-012](features/features.yml) | GPU deep listen with a larger Whisper model | planned | [`DESIGN.md`](DESIGN.md) | FR16 |
+| [RAGIO-013](features/features.yml) | Creative modes and an episode/people/themes knowledge graph | planned | [`DESIGN.md`](DESIGN.md) | FR17 |
+| [RAGIO-014](features/features.yml) | Speaker diarization on transcript segments | planned | [`DESIGN.md`](DESIGN.md) | FR18 |
 | [RAGIO-015](features/features.yml) | Export pipeline metrics and traces over OTLP to bamr87/fleet-observe | planned | [`DESIGN.md`](DESIGN.md) | FR19 |
 | [RAGIO-016](features/features.yml) | Health, readiness and version probes | shipped | [`app.py`](app.py) · [`README.md`](README.md) | NFR7 |
-| [RAGIO-017](features/features.yml) | Missions in constitution §1 | planned | [`docs/constitution.md`](docs/constitution.md) | §1.1 |
-| [RAGIO-018](features/features.yml) | Citation export and deep links | shipped | [`ragio/cite.py`](ragio/cite.py) · [`README.md`](README.md) | FR20 |
+| [RAGIO-017](features/features.yml) | Missions in constitution §1 | shipped | [`docs/constitution.md`](docs/constitution.md) | §1.1 |
+| [RAGIO-018](features/features.yml) | Timestamped citation export and deep links | shipped | [`ragio/cite.py`](ragio/cite.py) · [`README.md`](README.md) | FR20 |
+| [RAGIO-019](features/features.yml) | Multiple podcast sources | planned | [`PRD.md`](PRD.md) | FR21 |
 | [RAGIO-020](features/features.yml) | Transcript reader and synced player | shipped | [`static/js/episode.js`](static/js/episode.js) · [`README.md`](README.md) | FR22, FR12 |
 | [RAGIO-021](features/features.yml) | Exact-word transcript search | shipped | [`ragio/textsearch.py`](ragio/textsearch.py) · [`docs/adr/0002-sqlite-fts5-for-exact-word-search.md`](docs/adr/0002-sqlite-fts5-for-exact-word-search.md) | FR23, NFR1 |
 
@@ -138,6 +138,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | NFR7 | RAGIO-016 |
 | §1.1 | RAGIO-017 |
 | FR20 | RAGIO-018 |
+| FR21 | RAGIO-019 |
 | FR22 | RAGIO-020 |
 | FR23 | RAGIO-021 |
 <!-- features:end -->

@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file. It is written by [release-please](https://github.com/googleapis/release-please) from the Conventional Commit PR titles, and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Do not edit it by hand.
 
+## [0.2.2](https://github.com/bamr87/ragio-ai/compare/v0.2.1...v0.2.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* transcribe under PyAV 19 and keep every cited clip playable ([040ef57](https://github.com/bamr87/ragio-ai/commit/040ef57d6c6696f00a521f4325941707cb3b86d6))
+* transcribe under PyAV 19 and keep every cited clip playable ([db73f92](https://github.com/bamr87/ragio-ai/commit/db73f92820b481e7b3748186732e53dc83520f0c))
+
 ## [0.2.1](https://github.com/bamr87/ragio-ai/compare/v0.2.0...v0.2.1) (2026-12-08)
 
 

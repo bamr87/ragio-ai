@@ -101,7 +101,7 @@ features:
       by: agent
     tags: [fastapi, ui]
   - id: RAGIO-010
-    title: "index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.j"
+    title: "Full archive indexed at eval hit@5 ≥ 0.85"
     description: "Phase 1: index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.jsonl."
     implemented: false
     status: planned
@@ -110,7 +110,7 @@ features:
     prd: [FR14]
     tags: [roadmap, phase-1]
   - id: RAGIO-011
-    title: "route questions to candidate episodes via the summary collection befor"
+    title: "Episode routing via the summary collection"
     description: "Phase 2: route questions to candidate episodes via the summary collection before chunk retrieval."
     implemented: false
     status: planned
@@ -119,7 +119,7 @@ features:
     prd: [FR15]
     tags: [roadmap, phase-2]
   - id: RAGIO-012
-    title: "GPU deep-listen mode re-transcribing cited ranges with a larger Whispe"
+    title: "GPU deep listen with a larger Whisper model"
     description: "Phase 3: GPU deep-listen mode re-transcribing cited ranges with a larger Whisper model."
     implemented: false
     status: planned
@@ -128,7 +128,7 @@ features:
     prd: [FR16]
     tags: [roadmap, phase-3]
   - id: RAGIO-013
-    title: "creative modes and an episode/people/themes knowledge graph"
+    title: "Creative modes and an episode/people/themes knowledge graph"
     description: "Phase 4: creative modes and an episode/people/themes knowledge graph."
     implemented: false
     status: planned
@@ -137,7 +137,7 @@ features:
     prd: [FR17]
     tags: [roadmap, phase-4]
   - id: RAGIO-014
-    title: "speaker diarization attached to transcript segments"
+    title: "Speaker diarization on transcript segments"
     description: "Phase 5: speaker diarization attached to transcript segments."
     implemented: false
     status: planned
@@ -166,14 +166,14 @@ features:
     tags: [fastapi, ops]
   - id: RAGIO-017
     title: "Missions in constitution §1"
-    description: "Three product missions under one direction statement, ratified through amendment 0002."
-    implemented: false
-    status: planned
+    description: "Three product missions under one direction statement, ratified through amendment 0002 (PR #17)."
+    implemented: true
+    status: shipped
     prd: ["§1.1"]
     surface: docs
     docs: "docs/constitution.md"
   - id: RAGIO-018
-    title: Citation export and deep links
+    title: "Timestamped citation export and deep links"
     description: Take a cited moment out of the app as plain text, Markdown, BibTeX or JSON, built from the title, date, time range and episode page and never from transcript text. The UI copies a citation, a Markdown citation or a link that opens the transcript at that second; POST /api/ask takes `cite`, and `ragio ask --cite` prints the references.
     implemented: true
     status: shipped
@@ -182,8 +182,16 @@ features:
     docs: README.md
     prd: [FR20]
     tests: [tests/test_citations.py, tests/test_ui.py]
-    tags: [citations]
-  # RAGIO-019 / FR21 are reserved for multiple podcast sources (issue #27).
+    tags: [citations, ui, deep-dive]
+  - id: RAGIO-019
+    title: "Multiple podcast sources"
+    description: "Catalog, index and filter more than one podcast feed, with a source id on every episode and payload; Radiolab stays the default."
+    implemented: false
+    status: planned
+    surface: cli
+    docs: PRD.md
+    prd: [FR21]
+    tags: [sources, pipeline, deep-dive]
   - id: RAGIO-020
     title: Transcript reader and synced player
     description: Read an episode as timestamped paragraphs while its own audio plays. The line being spoken is marked and followed, any line starts playback, a word can be found throughout, a selection is copied as a quotation with its citation, and ?t= opens the page at a second. The transcript is also served as plain text, WebVTT and SRT, and the audio answers Range requests.
