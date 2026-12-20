@@ -6,7 +6,8 @@
 
 import { buildHash, highlightParts, momentHash, yearSeries } from './core.js';
 import { playButton, sourceCard } from './components.js';
-import { api, failure, fill, h, marked, notice, replaceHash, spinner } from './ui.js';
+import { save } from './notebook.js';
+import { api, failure, fill, h, icon, marked, notice, replaceHash, spinner } from './ui.js';
 
 const PAGE = 20;
 const EXAMPLES = ['"placebo effect"', 'memory -sleep', 'neuro*', 'crispr OR cas9'];
@@ -165,7 +166,11 @@ export function render(main, { params, ready }) {
       h('ol', { class: 'hits' }, ep.hits.map((hit) => h('li', { class: 'hit' },
         playButton({ ...hit, end_hms: '', episode_id: ep.episode_id, title: ep.title }),
         h('a', { class: 'hit-text', href: momentHash(ep.episode_id, hit.start, term) },
-          marked(highlightParts(hit.snippet, hit.highlights)))))),
+          marked(highlightParts(hit.snippet, hit.highlights))),
+        h('button', { class: 'icon-button hit-save', type: 'button',
+          'aria-label': `Save ${ep.title} at ${hit.start_hms} to your notebook`, title: 'Save to your notebook',
+          onclick: () => save({ episode_id: ep.episode_id, title: ep.title, published: ep.published, page_url: ep.page_url,
+            start: hit.start, end: hit.end, excerpt: hit.snippet, context: `searched “${query.q}”` }) }, icon('bookmark'))))),
       ep.n > ep.hits.length ? h('a', { class: 'text-button', href: buildHash('episode', ep.episode_id, { q: term }) },
         `All mentions in the transcript →`) : null);
   }
@@ -188,11 +193,11 @@ export function render(main, { params, ready }) {
       return;
     }
     const passages = episodes.reduce((total, ep) => total + ep.passages.length, 0);
-    fill(results, 
+    fill(results,
       h('div', { class: 'result-summary' }, h('p', {}, h('strong', {}, `${passages} ${passages === 1 ? 'passage' : 'passages'} in ${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'}`), ', closest first')),
       h('div', { class: 'result-list' }, episodes.map((ep) => h('section', { class: 'result' },
         ep.passages.map((passage) => sourceCard({ ...passage,
-          excerpt: passage.text.length > 280 ? passage.text.slice(0, 280) + '…' : passage.text }))))));
+          excerpt: passage.text.length > 280 ? passage.text.slice(0, 280) + '…' : passage.text }, { context: `searched “${query.q}” by meaning` }))))));
   }
 
   read(params);

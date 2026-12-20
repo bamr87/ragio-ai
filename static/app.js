@@ -1,4 +1,4 @@
-// Ragio-Lab's UI: one page, four views, no build step. This file is the shell: it routes
+// Ragio-Lab's UI: one page, five views, no build step. This file is the shell: it routes
 // location.hash to a view (static/js/<view>.js), keeps the header honest about what is running,
 // and owns the keyboard. See DESIGN.md § 6.1.
 
@@ -6,7 +6,8 @@ import { parseRoute } from './js/core.js';
 import * as ask from './js/ask.js';
 import * as episode from './js/episode.js';
 import * as episodes from './js/episodes.js';
-import { initPlayer, playerState, seekBy, toggle } from './js/player.js';
+import * as notebook from './js/notebook.js';
+import { initPlayer, playerState, saveNow, seekBy, toggle } from './js/player.js';
 import * as search from './js/search.js';
 import { fill, h, icon, navigate, notice, store } from './js/ui.js';
 
@@ -19,8 +20,8 @@ const notfound = {
     return { destroy: () => {} };
   },
 };
-const VIEWS = { ask, search, episodes, episode, notfound };
-const TITLES = { ask: 'Ask', search: 'Search', episodes: 'Episodes', episode: 'Episode', notfound: 'Not found' };
+const VIEWS = { ask, search, episodes, episode, notebook, notfound };
+const TITLES = { ask: 'Ask', search: 'Search', episodes: 'Episodes', episode: 'Episode', notebook: 'Notebook', notfound: 'Not found' };
 
 const main = document.getElementById('main-content');
 const scrolls = new Map();  // hash → how far down the reader was, for Back and Forward
@@ -141,6 +142,7 @@ function initKeyboard() {
       case 'k': if (playerState().episodeId) { event.preventDefault(); toggle(); } break;
       case 'j': seekBy(-10); break;
       case 'l': seekBy(10); break;
+      case 's': if (playerState().episodeId) saveNow(); break;
       default:
     }
   });
@@ -163,7 +165,19 @@ fetch('/version').then((response) => response.json()).then((version) => {
   document.getElementById('app-version').textContent = `v${version.version}${version.commit ? ` (${version.commit})` : ''}`;
 }).catch(() => { /* the footer simply shows no version */ });
 
+// The notebook's size beside its name in the header.
+function paintNotebookCount() {
+  const count = notebook.saved().length;
+  const badge = document.getElementById('notebook-count');
+  badge.hidden = !count;
+  badge.textContent = String(count);
+  badge.setAttribute('aria-label', `${count} saved`);
+}
+document.addEventListener('ragio:notebook', paintNotebookCount);
+addEventListener('storage', (event) => { if (event.key === 'ragio.notebook') paintNotebookCount(); });  // another tab
+
 initTheme();
+paintNotebookCount();
 initPlayer();
 initKeyboard();
 route();

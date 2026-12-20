@@ -48,6 +48,8 @@ const ICONS = {
   up: 'M6 14l6-6 6 6',
   down: 'M6 10l6 6 6-6',
   download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  upload: 'M12 20V9M7 13l5-5 5 5M5 4h14',
+  trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19',
   moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
   auto: 'M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18',
@@ -140,13 +142,16 @@ export function modal(label, ...children) {
 
 let toastTimer = 0;
 
-export function toast(message, kind = 'info') {
+/** Say something briefly. `action` ({label, run}) adds one button, such as Undo, and keeps it up longer. */
+export function toast(message, kind = 'info', action = null) {
   const el = document.getElementById('toast');
-  el.textContent = message;
+  const hide = () => el.classList.remove('is-visible', 'has-action');
+  fill(el, message, action ? h('button', { class: 'toast-action', type: 'button', onclick: () => { hide(); action.run(); } }, action.label) : null);
   el.dataset.kind = kind;
   el.classList.add('is-visible');
+  el.classList.toggle('has-action', !!action);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('is-visible'), kind === 'error' ? 6000 : 2600);
+  toastTimer = setTimeout(hide, action ? 7000 : kind === 'error' ? 6000 : 2600);
 }
 
 /** Copy text and say so. Falls back to a selection when the page is not a secure context. */

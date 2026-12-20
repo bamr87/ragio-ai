@@ -43,7 +43,7 @@ export function parseRoute(hash) {
   const [path, query = ''] = raw.split('?');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query);
-  if (path.startsWith('/') && parts.length === 1 && ['ask', 'search', 'episodes'].includes(parts[0])) {
+  if (path.startsWith('/') && parts.length === 1 && ['ask', 'search', 'episodes', 'notebook'].includes(parts[0])) {
     return { name: parts[0], id: '', params };
   }
   if (path.startsWith('/') && parts.length === 2 && parts[0] === 'episode') {
@@ -85,6 +85,19 @@ export function citeMarkdown(source) {
   return `${SHOW}, "${url ? `[${title}](${url})` : title}"${date}, ${span}`;
 }
 
+/** BibTeX `@misc` for a source, character for character what ragio/cite.py writes. */
+export function citeBibtex(source) {
+  const tex = (text) => text.replace(/[\\&%$#_{}~^]/g, (ch) => ({ '\\': '\\textbackslash{}', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' }[ch] || `\\${ch}`));
+  const published = source.published || '';
+  const fields = [['author', `{${SHOW}}`], ['title', tex(source.title)], ['howpublished', 'Podcast episode']];
+  if (/^\d{4}/.test(published)) fields.push(['year', published.slice(0, 4)]);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(published)) fields.push(['month', String(Number(published.slice(5, 7)))]);
+  fields.push(['note', `Cited passage: ${source.end_hms ? `${source.start_hms}--${source.end_hms}` : source.start_hms}`]);
+  if (source.page_url) fields.push(['url', source.page_url]);
+  const body = fields.map(([name, value]) => `  ${name} = {${value}}`).join(',\n');
+  return `@misc{radiolab_${source.episode_id}_${Math.floor(source.start)},\n${body}\n}`;
+}
+
 /** A quotation and where it was said, for notes: the words, then the citation. */
 export function citeQuote(quote, source) {
   return `“${quote.replace(/\s+/g, ' ').trim()}”\n— ${citeText(source)}`;
@@ -94,6 +107,31 @@ export function citeQuote(quote, source) {
 export function answerMarkdown(question, answer, sources) {
   const refs = sources.map((source) => `- [${source.label}] ${citeMarkdown(source)}`).join('\n');
   return `**${question.trim()}**\n\n${answer.trim()}\n${refs ? '\n' + refs + '\n' : ''}`;
+}
+
+// --- the notebook ---------------------------------------------------------------------------------
+
+/** One saved moment's citation fields: the source shape the citation functions take. */
+export function itemSource(item) {
+  return { ...item, start_hms: fmtTime(item.start), end_hms: Math.floor(item.end) > Math.floor(item.start) ? fmtTime(item.end) : '' };
+}
+
+/**
+ * The notebook as Markdown, in the reader's order: for each moment its quotation or excerpt, the
+ * reader's note, and its citation with a link back to the moment in this app (`origin`).
+ */
+export function notebookMarkdown(items, { origin = '', exportedAt = '' } = {}) {
+  const lines = ['# Ragio-Lab notebook', '', `${exportedAt ? `Exported ${exportedAt} · ` : ''}${items.length} ${items.length === 1 ? 'moment' : 'moments'}`];
+  for (const item of items) {
+    const source = itemSource(item);
+    const span = source.end_hms ? `${source.start_hms}–${source.end_hms}` : source.start_hms;
+    lines.push('', `## ${item.title} · ${span}`, '');
+    const words = (item.quote || item.excerpt || '').replace(/\s+/g, ' ').trim();
+    if (words) lines.push(`> ${item.quote ? `“${words}”` : words}`, '');
+    if (item.note && item.note.trim()) lines.push(item.note.trim(), '');
+    lines.push(`— ${citeMarkdown(source)}${origin ? ` · [open](${origin}${momentHash(item.episode_id, item.start)})` : ''}`);
+  }
+  return lines.join('\n') + '\n';
 }
 
 // --- the answer text: citations become buttons, **bold** and *italic* are honoured ------------------

@@ -27,6 +27,7 @@
     <a href="#/ask" data-nav="ask">Ask</a>
     <a href="#/search" data-nav="search">Search</a>
     <a href="#/episodes" data-nav="episodes">Episodes</a>
+    <a href="#/notebook" data-nav="notebook">Notebook<span id="notebook-count" class="nav-count" hidden></span></a>
   </nav>
   <div class="header-tools">
     <span id="stack-status" class="status-pill" hidden><span class="status-dot" aria-hidden="true"></span><span></span></span>
@@ -52,6 +53,7 @@
       <p id="player-caption" class="player-caption" aria-live="off"></p>
     </div>
     <button id="player-speed" class="text-button player-speed" type="button" aria-label="Playback speed" title="Playback speed">1×</button>
+    <button id="player-save" class="icon-button" type="button" aria-label="Save this moment to your notebook" title="Save this moment (s)"></button>
     <button id="player-close" class="icon-button" type="button" aria-label="Close the player" title="Close the player"></button>
   </div>
   <div class="player-progress">
@@ -71,6 +73,7 @@
       <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Search the transcripts from anywhere</dd></div>
       <div><dt><kbd>k</kbd></dt><dd>Play or pause</dd></div>
       <div><dt><kbd>j</kbd> <kbd>l</kbd></dt><dd>Back or forward 10 seconds</dd></div>
+      <div><dt><kbd>s</kbd></dt><dd>Save the line playing to your notebook</dd></div>
       <div><dt><kbd>Enter</kbd></dt><dd>In "Find in this transcript": next match (<kbd>Shift</kbd> for previous)</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>Leave a text box</dd></div>
       <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>

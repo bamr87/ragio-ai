@@ -40,7 +40,7 @@ export function render(main, { params, ready }) {
     const present = STATUSES.filter((status) => counts[status]);
     rows = episodes.map((ep) => ({ ep, el: row(ep) }));
     count = h('p', { class: 'meta', 'aria-live': 'polite' });
-    fill(body, 
+    fill(body,
       // One whole split into its parts: a thin bar, and the chips beside it carry names and numbers.
       h('div', { class: 'pipeline', role: 'img', 'aria-label': present.map((status) => `${counts[status]} ${statusLabel(status).toLowerCase()}`).join(', ') },
         present.map((status) => h('span', { class: `pipeline-part stage-${status}`, style: `flex-grow:${counts[status]}` }))),

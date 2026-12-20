@@ -5,6 +5,7 @@
 // transcript follows along.
 
 import { fmtTime, momentHash, segmentAt } from './core.js';
+import { save } from './notebook.js';
 import { api, fill, icon, navigate, prose, store, toast } from './ui.js';
 
 const audio = new Audio();
@@ -94,6 +95,18 @@ export function toggle() {
   }
 }
 
+/** Save the line being spoken to the notebook (the player's bookmark button, and the s key). */
+export function saveNow() {
+  const segment = state.segments[state.index];
+  if (!state.episodeId || !state.episode || !segment) {
+    toast('Nothing to save yet: play an episode with a transcript first.');
+    return;
+  }
+  const ep = state.episode;
+  save({ episode_id: ep.id, title: ep.title, published: ep.published, page_url: ep.page_url,
+    start: segment.start, end: segment.end, excerpt: segment.text, context: 'from the player' });
+}
+
 export function seekBy(delta) {
   if (!state.episodeId) return;
   state.stopAt = null;
@@ -161,7 +174,7 @@ function setMediaSession(episode) {
 
 /** Wire the player bar that index.html holds. Called once at start-up. */
 export function initPlayer() {
-  for (const id of ['root', 'toggle', 'back', 'forward', 'title', 'caption', 'seek', 'time', 'duration', 'speed', 'close']) {
+  for (const id of ['root', 'toggle', 'back', 'forward', 'title', 'caption', 'seek', 'time', 'duration', 'speed', 'save', 'close']) {
     el[id] = document.getElementById(id === 'root' ? 'player' : `player-${id}`);
   }
   el.close.append(icon('close'));
@@ -171,6 +184,8 @@ export function initPlayer() {
   el.back.addEventListener('click', () => seekBy(-15));
   el.forward.addEventListener('click', () => seekBy(30));
   el.close.addEventListener('click', close);
+  el.save.append(icon('bookmark'));
+  el.save.addEventListener('click', saveNow);
   el.title.addEventListener('click', (event) => {
     event.preventDefault();
     if (state.episodeId) navigate(momentHash(state.episodeId, now()));

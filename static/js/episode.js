@@ -14,6 +14,7 @@ import {
 } from './core.js';
 import { momentUrl } from './components.js';
 import { openListen } from './listen.js';
+import { save } from './notebook.js';
 import { cueMoment, getTranscript, playMoment, playerState } from './player.js';
 import { capabilities, copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint } from './ui.js';
 
@@ -101,7 +102,8 @@ export function render(main, { id, params, ready, restoring }) {
       h('button', { class: 'text-button', type: 'button',
         onclick: () => copyText(momentUrl(id, playerState().episodeId === id ? playerState().time : Number(params.get('t')) || 0), 'Link to this moment copied') },
       icon('link'), 'Copy link'),
-      h('span', { class: 'meta downloads' }, icon('download'), 'Transcript', download('txt', 'Text'), download('vtt', 'WebVTT'), download('srt', 'SRT')));
+      h('span', { class: 'meta downloads' }, icon('download'), 'Transcript', download('txt', 'Text'), download('vtt', 'WebVTT'), download('srt', 'SRT')),
+      h('p', { class: 'meta hint' }, 'Select words in the transcript to quote them with a citation, save them to your notebook, or ask about the sound.'));
 
     const about = (ep.description || ep.summary) ? h('details', { class: 'about' },
       h('summary', {}, 'About this episode'),
@@ -121,7 +123,8 @@ export function render(main, { id, params, ready, restoring }) {
     // Shown while text in the transcript is selected: what can be done with a quotation.
     tools.selection = h('div', { class: 'selection-tools', role: 'group', 'aria-label': 'Selected text', hidden: true },
       h('span', { class: 'meta selection-time', 'aria-live': 'polite' }),
-      h('button', { class: 'button', type: 'button', onclick: copyQuote }, icon('quote'), 'Copy quote with citation'));
+      h('button', { class: 'button', type: 'button', onclick: copyQuote }, icon('quote'), 'Copy quote with citation'),
+      h('button', { class: 'button', type: 'button', onclick: saveQuote }, icon('bookmark'), 'Save to notebook'));
     capabilities().then(({ deep_listen: on }) => {
       if (on && ep.has_audio) {
         tools.selection.append(h('button', { class: 'button', type: 'button', onclick: listenClosely }, icon('ear'), 'Ask about the sound'));
@@ -344,6 +347,11 @@ export function render(main, { id, params, ready, restoring }) {
       const source = selectionSource(picked);
       tools.selection.firstElementChild.textContent = source.end_hms ? `${source.start_hms}–${source.end_hms}` : source.start_hms;
     }
+  }
+
+  function saveQuote() {
+    const picked = selected();
+    if (picked) save({ ...selectionSource(picked), quote: picked.text.replace(/\s+/g, ' ').trim() });
   }
 
   function listenClosely() {

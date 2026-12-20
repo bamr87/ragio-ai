@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -120,27 +121,38 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-2000:])
         self.assertIn("segmentAt finds the line being spoken", result.stdout, "the suite ran its tests")
 
+    def test_every_script_parses_as_a_module(self) -> None:
+        """A syntax error in one module stops the whole page. `node --check x.js` does not catch every
+        one here (it reads a .js file as CommonJS first), so each file is checked under a .mjs name."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for script in (path for path in ASSETS if path.suffix == ".js"):
+                with self.subTest(script=script.name):
+                    copy = Path(tmp) / f"{script.stem}.mjs"
+                    shutil.copyfile(script, copy)
+                    result = subprocess.run([NODE, "--check", str(copy)], capture_output=True, text=True, timeout=60)
+                    self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
     def test_the_browser_and_the_server_write_the_same_citation(self) -> None:
-        """Copy citation (static/js/core.js) and `--cite` (ragio/cite.py) must not drift apart."""
+        """Copy citation and the notebook's BibTeX (static/js/core.js) and `--cite` (ragio/cite.py) must not drift apart."""
         sources = [
             {"label": "E1", "episode_id": "a1b2c3d4e5f6", "title": "Placebo", "published": "2007-05-18",
              "page_url": "https://radiolab.org/podcast/91539-placebo", "start": 754.2, "end": 842.9,
              "start_hms": "12:34", "end_hms": "14:02"},
-            {"label": "E2", "episode_id": "ffff00001111", "title": 'Stress [live] & "quotes" — 100%', "published": "",
+            {"label": "E2", "episode_id": "ffff00001111", "title": 'Stress [live] & "quotes" — 100% {x}~^_#$\\', "published": "",
              "page_url": "", "start": 3723.0, "end": 3790.0, "start_hms": "1:02:03", "end_hms": "1:03:10"},
             {"label": "E3", "episode_id": "0000aaaa1111", "title": "Undated, with a page", "published": None,
              "page_url": "https://example.org/x_(y)", "start": 0.0, "end": 9.0, "start_hms": "0:00", "end_hms": "0:09"},
         ]
         script = (
-            f"import {{ citeText, citeMarkdown }} from {json.dumps((STATIC / 'js' / 'core.js').as_uri())};"
+            f"import {{ citeBibtex, citeText, citeMarkdown }} from {json.dumps((STATIC / 'js' / 'core.js').as_uri())};"
             "let input = ''; process.stdin.on('data', (chunk) => { input += chunk; });"
-            "process.stdin.on('end', () => console.log(JSON.stringify(JSON.parse(input).map((s) => [citeText(s), citeMarkdown(s)]))));"
+            "process.stdin.on('end', () => console.log(JSON.stringify(JSON.parse(input).map((s) => [citeText(s), citeMarkdown(s), citeBibtex(s)]))));"
         )
         result = subprocess.run([NODE, "--input-type=module", "-e", script], input=json.dumps(sources),
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         from_browser = json.loads(result.stdout)
-        from_server = [[cite.format_citation(source, "text"), cite.format_citation(source, "md")] for source in sources]
+        from_server = [[cite.format_citation(source, style) for style in ("text", "md", "bibtex")] for source in sources]
         self.assertEqual(from_browser, from_server)
 
 

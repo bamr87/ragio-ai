@@ -61,7 +61,7 @@ function paintOffline(stack) {
   const down = stack && stack.qdrant === false;
   view.offline.hidden = !down;
   if (down) {
-    fill(view.offline, 
+    fill(view.offline,
       h('strong', {}, 'The vector index is not running, '),
       prose('so questions cannot be answered right now (start it with `make up`). '),
       h('a', { href: '#/search' }, 'Exact-word search'), ' and ', h('a', { href: '#/episodes' }, 'transcripts'), ' still work.');
@@ -132,7 +132,7 @@ function paintStarters() {
   } }, question);
   const recent = store.get('recent', []);
   view.starters.hidden = state.status !== 'idle';
-  fill(view.starters, 
+  fill(view.starters,
     recent.length ? h('div', { class: 'starter-group' },
       h('h2', {}, 'Recent questions',
         h('button', { class: 'text-button', type: 'button', onclick: () => { store.set('recent', []); paintStarters(); } }, 'Clear')),
@@ -188,8 +188,13 @@ function paintAnswer() {
 function paintSources() {
   if (!view) return;
   view.sources.hidden = !state.sources.length;
-  fill(view.sources, 
+  fill(view.sources,
     h('h2', {}, `Sources (${state.sources.length})`),
     h('p', { class: 'meta' }, 'The passages the answer was written from, best match first.'),
-    state.sources.map(sourceCard));
+    state.sources.map((source) => sourceCard(source, { context: `asked “${clip(state.question)}”` })));
+}
+
+/** A question, cut to fit beside a saved moment. */
+function clip(text, max = 80) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }

@@ -3,6 +3,7 @@
 
 import { citeMarkdown, citeText, momentHash, safeUrl } from './core.js';
 import { playMoment } from './player.js';
+import { saveButton } from './notebook.js';
 import { copyText, h, icon } from './ui.js';
 
 /** Text only a screen reader gets: context for a button whose visible label is short. */
@@ -38,9 +39,10 @@ export function citeActions(source) {
 
 /**
  * A cited passage: what was said (an excerpt), where, and what you can do with it.
- * `source` is a /api/ask source, or a /api/search passage given the same field names.
+ * `source` is a /api/ask source, or a /api/search passage given the same field names; `context`
+ * says where it was found, for the notebook (`asked “…”`).
  */
-export function sourceCard(source) {
+export function sourceCard(source, { context = '' } = {}) {
   const page = safeUrl(source.page_url);
   return h('article', { class: 'source', id: source.label ? `source-${source.label}` : null },
     h('header', { class: 'source-head' },
@@ -52,6 +54,7 @@ export function sourceCard(source) {
       playButton(source),
       h('a', { class: 'text-button', href: momentHash(source.episode_id, source.start) }, 'Read in transcript'),
       citeActions(source),
+      saveButton({ ...source, context }),
       page ? h('a', { class: 'text-button', href: page, target: '_blank', rel: 'noopener noreferrer' },
         'Episode page', icon('external')) : null));
 }
