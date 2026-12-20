@@ -17,3 +17,4 @@ This directory records decisions for ragio-ai that are hard to reverse: the stac
 | ID | Title | Status |
 | --- | --- | --- |
 | 0001 | [Record architecture decisions](0001-record-architecture-decisions.md) | accepted |
+| 0002 | [SQLite FTS5 for exact-word search](0002-sqlite-fts5-for-exact-word-search.md) | proposed |
