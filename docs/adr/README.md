@@ -18,3 +18,6 @@ This directory records decisions for ragio-ai that are hard to reverse: the stac
 | --- | --- | --- |
 | 0001 | [Record architecture decisions](0001-record-architecture-decisions.md) | accepted |
 | 0002 | [SQLite FTS5 for exact-word search](0002-sqlite-fts5-for-exact-word-search.md) | proposed |
+| 0003 | [Speakers and sounds from small local models, as a layer beside the transcript](0003-speaker-and-sound-context.md) | proposed |
+| 0004 | [Record every pipeline run in SQLite, and let the page start and stop steps](0004-run-pipeline-steps-from-the-page.md) | proposed |
+| 0005 | [Transcribe on a GPU with whisper.cpp, large-v3-turbo by default](0005-transcribe-on-a-gpu-with-whisper-cpp.md) | proposed |

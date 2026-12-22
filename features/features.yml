@@ -140,13 +140,18 @@ features:
     tags: [roadmap, phase-4]
   - id: RAGIO-014
     title: "Speaker diarization on transcript segments"
-    description: "Phase 5: speaker diarization attached to transcript segments."
-    implemented: false
-    status: planned
-    surface: api
-    docs: DESIGN.md
+    description: "Every part of a transcript has a speaker: segments are cut where the voice changes, and voices are named from the episode's own words, by the reader, or by a local model's marked suggestion, with the evidence. `ragio context` and `ragio speakers`."
+    implemented: true
+    status: shipped
+    surface: cli
+    link: ragio/context.py
+    docs: docs/adr/0003-speaker-and-sound-context.md
     prd: [FR18]
-    tags: [roadmap, phase-5]
+    tests: [tests/test_context.py]
+    verified:
+      date: 2026-12-20
+      by: agent
+    tags: [transcripts, audio, phase-5]
   - id: RAGIO-015
     title: "Export pipeline metrics and traces over OTLP to bamr87/fleet-observe"
     description: "Export pipeline metrics and traces over OTLP to bamr87/fleet-observe."
@@ -233,3 +238,45 @@ features:
       date: 2026-12-20
       by: agent
     tags: [ui, citations, research]
+  - id: RAGIO-023
+    title: Sound and source context
+    description: What overlays the words at each second. Music and its instruments, 44 kinds of sound, phone-quality audio, sponsor messages and credits, shown with the speakers in the transcript, on an overview of the whole episode and in the player, and carried into the downloads, the embedded text, the prompt and the source cards. Optional per episode.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/score.js
+    docs: README.md
+    prd: [FR25, FR12]
+    tests: [tests/test_context.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-20
+      by: agent
+    tags: [ui, audio, transcripts]
+  - id: RAGIO-024
+    title: Pipeline view and runs
+    description: A Pipeline view that shows episodes per stage, what waits for each step, the transcription speed and an estimated finish, every run in progress wherever it was started (episodes done of total, the episode it is on, speed, time left, output) and the recent runs; and starts any step with its options, or stops one the page started. Every step records its runs in SQLite. The only endpoints that change anything, answered only for a page opened at localhost.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/pipeline.js
+    docs: docs/adr/0004-run-pipeline-steps-from-the-page.md
+    prd: [FR26, FR27, FR13, NFR2]
+    tests: [tests/test_pipeline.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-21
+      by: agent
+    tags: [ui, pipeline, operations]
+  - id: RAGIO-025
+    title: Transcription on a GPU with whisper.cpp
+    description: A third transcription backend, whispercpp, runs whisper.cpp's whisper-cli on any GPU it was built for (Vulkan for AMD and Intel cards with no ROCm, CUDA, Metal), with large-v3-turbo by default. It keeps word timings for the read-along, voice detection and punctuation, and moves word times onto faster-whisper's clock. On an RX 9070 XT it ran at 36 times real time, against 4.4 on the CPU. Each transcript records its model, and two transcribe runs share the queue without repeating an episode.
+    implemented: true
+    status: shipped
+    surface: cli
+    link: ragio/transcribe.py
+    docs: docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md
+    prd: [FR3, NFR1]
+    tests: [tests/test_transcribe.py]
+    verified:
+      date: 2026-12-21
+      by: agent
+    tags: [transcription, gpu, performance]

@@ -28,6 +28,7 @@
     <a href="#/search" data-nav="search">Search</a>
     <a href="#/episodes" data-nav="episodes">Episodes</a>
     <a href="#/notebook" data-nav="notebook">Notebook<span id="notebook-count" class="nav-count" hidden></span></a>
+    <a href="#/pipeline" data-nav="pipeline">Pipeline</a>
   </nav>
   <div class="header-tools">
     <span id="stack-status" class="status-pill" hidden><span class="status-dot" aria-hidden="true"></span><span></span></span>
@@ -49,7 +50,10 @@
     <button id="player-back" class="icon-button player-skip" type="button" aria-label="Back 15 seconds" title="Back 15 seconds"><span aria-hidden="true">−15</span></button>
     <button id="player-forward" class="icon-button player-skip" type="button" aria-label="Forward 30 seconds" title="Forward 30 seconds"><span aria-hidden="true">+30</span></button>
     <div class="player-text">
-      <a id="player-title" class="player-title" href="#/episodes" title="Open the transcript at this moment"></a>
+      <p class="player-line">
+        <a id="player-title" class="player-title" href="#/episodes" title="Open the transcript at this moment"></a>
+        <span id="player-now" class="player-now"></span>
+      </p>
       <p id="player-caption" class="player-caption" aria-live="off"></p>
     </div>
     <button id="player-speed" class="text-button player-speed" type="button" aria-label="Playback speed" title="Playback speed">1×</button>

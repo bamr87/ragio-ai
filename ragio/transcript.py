@@ -15,6 +15,11 @@ data/transcripts/<episode_id>.json, written by the transcribe stage. `load(..., 
 them back and attaches them to each segment as [start, end, from, to]: seconds, and the word's
 character range in the segment's text, so a reader can light up the word being spoken and seek
 to the word under a click. A segment whose words cannot be matched to its text gets none.
+
+Speakers and sound: once `python -m ragio context` has run, a segment is cut where the voice
+changes, a paragraph belongs to one speaker, and the document carries `context` (the speakers, the
+spans of music, sounds, phone-quality audio and sponsor messages, and the wordless stretches). The
+files say it too: names in the text, <v Name> voices in WebVTT, [Music] where nobody speaks.
 """
 from __future__ import annotations
 
@@ -22,7 +27,7 @@ import json
 import logging
 from pathlib import Path
 
-from . import config, db
+from . import config, context, db
 
 log = logging.getLogger("ragio.transcript")
 
@@ -54,8 +59,12 @@ def cue_ts(seconds: float, decimal: str = ".") -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{decimal}{ms:03d}"
 
 
-def paragraphs(segments: list[dict]) -> list[dict]:
-    """Group consecutive segments into paragraphs: {start, end, start_hms, segments}."""
+def paragraphs(segments: list[dict], breaks: list[float] = ()) -> list[dict]:
+    """Group consecutive segments into paragraphs: {start, end, start_hms, segments}.
+
+    With speakers known, each segment has a `speaker`; a change of speaker starts a paragraph, which
+    then names its `speaker`. So does each second in `breaks`, where a sponsor message starts or ends.
+    """
     out: list[dict] = []
     current: list[dict] = []
     words = 0
@@ -64,7 +73,9 @@ def paragraphs(segments: list[dict]) -> list[dict]:
             previous = current[-1]
             paused = seg["start"] - previous["end"] >= PARAGRAPH_GAP_SECONDS
             sentence_done = words >= PARAGRAPH_MIN_WORDS and previous["text"].endswith(SENTENCE_END)
-            if paused or sentence_done or words >= PARAGRAPH_MAX_WORDS:
+            turned = seg.get("speaker") != previous.get("speaker")
+            crossed = any(previous["start"] < at <= seg["start"] for at in breaks)
+            if paused or sentence_done or turned or crossed or words >= PARAGRAPH_MAX_WORDS:
                 out.append(_paragraph(current))
                 current, words = [], 0
         current.append(seg)
@@ -75,8 +86,32 @@ def paragraphs(segments: list[dict]) -> list[dict]:
 
 
 def _paragraph(segments: list[dict]) -> dict:
-    return {"start": segments[0]["start"], "end": segments[-1]["end"],
+    para = {"start": segments[0]["start"], "end": segments[-1]["end"],
             "start_hms": fmt_ts(segments[0]["start"]), "segments": segments}
+    if "speaker" in segments[0]:
+        para["speaker"] = segments[0]["speaker"]
+    return para
+
+
+def by_speaker(segments: list[dict], pieces: list[dict]) -> list[dict]:
+    """The segments cut into `pieces` (context.utterances), each with its `speaker`.
+
+    A piece keeps its segment's `idx`; its text is trimmed and its word ranges moved to match.
+    """
+    out = []
+    for piece in pieces:
+        seg = segments[piece["segment"]]
+        raw = seg["text"][piece["from"]:piece["to"]]
+        text = raw.strip()
+        if not text:
+            continue
+        at = piece["from"] + len(raw) - len(raw.lstrip())
+        cut = {"idx": seg["idx"], "start": piece["start"], "end": piece["end"], "text": text, "speaker": piece["speaker"]}
+        words = [[start, end, a - at, b - at] for start, end, a, b in seg.get("words", ()) if a >= at and b <= at + len(text)]
+        if words:
+            cut["words"] = words
+        out.append(cut)
+    return out
 
 
 def load(episode_id: str, words: bool = False) -> dict | None:
@@ -85,25 +120,29 @@ def load(episode_id: str, words: bool = False) -> dict | None:
     An episode that is not transcribed yet has no paragraphs; its `status` says how far the
     pipeline got. `has_audio` is whether the downloaded file is on disk to play. With `words`,
     each segment whose word timings are known carries them (see `attach_words`), and
-    `word_timings` counts those segments.
+    `word_timings` counts those segments. `context` is None until `ragio context` has run.
     """
     with db.tx() as conn:
         ep = db.get_episode(conn, episode_id)
         if ep is None:
             return None
         segments = [dict(row) for row in db.get_segments(conn, episode_id)]
+        found = context.load(conn, episode_id, segments) if segments else None
     audio = ep["audio_path"]
     episode = {key: ep[key] for key in ("id", "title", "published", "duration_sec", "page_url",
                                         "status", "error", "description", "summary")}
     episode["has_audio"] = bool(audio) and Path(audio).is_file()
-    doc = {"episode": episode, "paragraphs": paragraphs(segments), "segments": len(segments),
-           "words": sum(len(seg["text"].split()) for seg in segments)}
+    counted = {"segments": len(segments), "words": sum(len(seg["text"].split()) for seg in segments)}
     if words:
-        doc["word_timings"] = attach_words(segments, _cached_segments(episode_id))
-    return doc
+        counted["word_timings"] = attach_words(segments, cached_segments(episode_id))
+    breaks = []
+    if found:
+        segments = by_speaker(segments, found.pop("utterances"))
+        breaks = [at for s in found["spans"] if s["layer"] == "section" for at in (s["start"], s["end"])]
+    return {"episode": episode, "paragraphs": paragraphs(segments, breaks), **counted, "context": found}
 
 
-def _cached_segments(episode_id: str) -> list | None:
+def cached_segments(episode_id: str) -> list | None:
     """The segments of the transcript JSON the transcribe stage cached, or None if there is none."""
     path = config.TRANSCRIPT_DIR / f"{episode_id}.json"
     try:
@@ -172,12 +211,22 @@ def render(doc: dict, fmt: str) -> str:
     raise ValueError(f"unknown transcript format {fmt!r}; expected one of {', '.join(FORMATS)}")
 
 
+def _names(doc: dict) -> dict[int | None, str]:
+    return {s["idx"]: s["label"] for s in (doc.get("context") or {}).get("speakers", ())}
+
+
 def _text(doc: dict) -> str:
     ep = doc["episode"]
     head = [ep["title"], " · ".join(part for part in ("Radiolab", ep["published"], ep["page_url"]) if part), ""]
-    body = [f"[{p['start_hms']}] " + " ".join(seg["text"] for seg in p["segments"]) + "\n"
-            for p in doc["paragraphs"]]
-    return "\n".join(head + body)
+    names = _names(doc)
+    body, speaking = [], None
+    for p in doc["paragraphs"]:
+        said = " ".join(seg["text"] for seg in p["segments"])
+        name = names.get(p.get("speaker"), "")
+        body.append((p["start"], f"[{p['start_hms']}] {f'{name}: ' if name and name != speaking else ''}{said}\n"))
+        speaking = name or speaking
+    body += [(cue["start"], f"[{fmt_ts(cue['start'])}] [{cue['label']}]\n") for cue in (doc.get("context") or {}).get("cues", ())]
+    return "\n".join(head + [line for _, line in sorted(body, key=lambda item: item[0])])
 
 
 def _vtt_text(text: str) -> str:
@@ -191,11 +240,23 @@ def _srt_text(text: str) -> str:
 
 
 def _cues(doc: dict, decimal: str, numbered: bool, escape) -> str:
-    """One cue per Whisper segment. A cue is a block ended by a blank line, so its text is one line."""
-    cues = []
-    segments = [seg for p in doc["paragraphs"] for seg in p["segments"]]
-    for number, seg in enumerate(segments, start=1):
-        timing = f"{cue_ts(seg['start'], decimal)} --> {cue_ts(max(seg['end'], seg['start']), decimal)}"
-        text = escape(" ".join(seg["text"].split()))
+    """One cue per Whisper segment, or per speaker's part of one; and one per wordless stretch.
+
+    A cue is a block ended by a blank line, so its text is one line. WebVTT has a tag for who is
+    speaking; SRT has none, so there the name goes in the text when the speaker changes.
+    """
+    names = _names(doc)
+    timed = [(seg["start"], seg["end"], seg["text"], names.get(seg.get("speaker"), ""))
+             for p in doc["paragraphs"] for seg in p["segments"]]
+    timed += [(cue["start"], cue["end"], f"[{cue['label']}]", "") for cue in (doc.get("context") or {}).get("cues", ())]
+    cues, speaking = [], None
+    for number, (start, end, said, name) in enumerate(sorted(timed, key=lambda item: item[0]), start=1):
+        timing = f"{cue_ts(start, decimal)} --> {cue_ts(max(end, start), decimal)}"
+        text = escape(" ".join(said.split()))
+        if name and numbered and name != speaking:
+            text = f"{escape(name)}: {text}"
+        elif name and not numbered:
+            text = f"<v {escape(name)}>{text}"
+        speaking = name or speaking
         cues.append((f"{number}\n" if numbered else "") + f"{timing}\n{text}\n")
     return "\n".join(cues)

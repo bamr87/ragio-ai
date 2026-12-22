@@ -47,6 +47,74 @@ CREATE TABLE IF NOT EXISTS windows (    -- child nodes: merged ~200-word timesta
     PRIMARY KEY (episode_id, idx)
 );
 CREATE INDEX IF NOT EXISTS windows_ep ON windows(episode_id, idx);
+
+-- What the audio adds to the words (ragio/context.py, docs/adr/0003). An episode has either all of
+-- its context or none; `context_runs` says which.
+CREATE TABLE IF NOT EXISTS context_runs (
+    episode_id     TEXT PRIMARY KEY,
+    version        INTEGER NOT NULL,      -- context.DERIVE_VERSION it was derived with
+    transcript_key TEXT NOT NULL,         -- the transcript the utterances were cut from
+    scanned_at     TEXT NOT NULL,         -- the audio scan it was derived from
+    duration       REAL NOT NULL,         -- the audio file's own length: the feed's is without its ads
+    embedded       INTEGER NOT NULL DEFAULT 0, -- 1 once the index holds it
+    asked          INTEGER NOT NULL DEFAULT 0  -- 1 once a model has been asked who its unnamed voices are
+);
+CREATE TABLE IF NOT EXISTS speakers (   -- the voices of one episode; numbers mean nothing outside it
+    episode_id     TEXT NOT NULL,
+    idx            INTEGER NOT NULL,
+    name           TEXT,                  -- NULL until the episode, or the reader, names them
+    source         TEXT,                  -- introduced|suggested|edited
+    evidence       TEXT,                  -- the words that name them...
+    evidence_start REAL,                  -- ...and when they are said
+    seconds        REAL NOT NULL,
+    PRIMARY KEY (episode_id, idx)
+);
+CREATE TABLE IF NOT EXISTS utterances ( -- segments cut where the voice changes
+    episode_id TEXT NOT NULL,
+    idx        INTEGER NOT NULL,
+    segment    INTEGER NOT NULL,          -- segments.idx, and the characters of its text
+    from_char  INTEGER NOT NULL,
+    to_char    INTEGER NOT NULL,
+    start      REAL NOT NULL,
+    "end"      REAL NOT NULL,
+    speaker    INTEGER,
+    PRIMARY KEY (episode_id, idx)
+);
+CREATE TABLE IF NOT EXISTS context_spans (  -- what overlays the words: music|sound|line|section
+    episode_id TEXT NOT NULL,
+    layer      TEXT NOT NULL,
+    start      REAL NOT NULL,
+    "end"      REAL NOT NULL,
+    label      TEXT NOT NULL,
+    detail     TEXT,
+    score      REAL
+);
+CREATE INDEX IF NOT EXISTS context_spans_ep ON context_spans(episode_id);
+
+-- One row per run of a pipeline step, wherever it was started (ragio/jobs.py, docs/adr/0004).
+-- The step writes it as it goes; a running row whose `beat` stops moving died without saying so.
+CREATE TABLE IF NOT EXISTS jobs (
+    id           INTEGER PRIMARY KEY,
+    stage        TEXT NOT NULL,         -- the command: catalog|download|transcribe|chunk|context|index|summaries|update
+    options      TEXT NOT NULL DEFAULT '{}',  -- JSON: what it was asked to do
+    origin       TEXT NOT NULL,         -- terminal|timer|page
+    host         TEXT,
+    pid          INTEGER,
+    state        TEXT NOT NULL,         -- starting|running|done|failed|stopped
+    total        INTEGER,               -- episodes it took on (NULL when it cannot know)
+    done         INTEGER NOT NULL DEFAULT 0,
+    failed       INTEGER NOT NULL DEFAULT 0,
+    item_id      TEXT,                  -- what it is working on now
+    item_title   TEXT,
+    item_started REAL,
+    audio        REAL NOT NULL DEFAULT 0,  -- seconds of audio in the items finished...
+    busy         REAL NOT NULL DEFAULT 0,  -- ...and the seconds spent on them: the speed
+    started      REAL NOT NULL,         -- unix seconds
+    beat         REAL NOT NULL,
+    ended        REAL,
+    message      TEXT,                  -- why it failed, or what it found
+    log          TEXT                   -- its output, for a run the page started
+);
 """
 
 # Exact-word search (ragio/textsearch.py, docs/adr/0002): an FTS5 index over the windows' text.
@@ -134,6 +202,13 @@ def episodes_with_status(conn: sqlite3.Connection, status: str) -> list[sqlite3.
     return conn.execute(
         "SELECT * FROM episodes WHERE status=? ORDER BY published", (status,)
     ).fetchall()
+
+
+def episodes_to_index(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Chunked episodes, and indexed ones whose speakers and sounds the index does not hold yet."""
+    return conn.execute(
+        "SELECT * FROM episodes WHERE status='chunked' OR (status='indexed' AND id IN "
+        "(SELECT episode_id FROM context_runs WHERE embedded=0)) ORDER BY published").fetchall()
 
 
 def get_episode(conn: sqlite3.Connection, episode_id: str) -> sqlite3.Row | None:

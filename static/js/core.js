@@ -43,7 +43,7 @@ export function parseRoute(hash) {
   const [path, query = ''] = raw.split('?');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(query);
-  if (path.startsWith('/') && parts.length === 1 && ['ask', 'search', 'episodes', 'notebook'].includes(parts[0])) {
+  if (path.startsWith('/') && parts.length === 1 && ['ask', 'search', 'episodes', 'notebook', 'pipeline'].includes(parts[0])) {
     return { name: parts[0], id: '', params };
   }
   if (path.startsWith('/') && parts.length === 2 && parts[0] === 'episode') {
@@ -262,6 +262,106 @@ export function findInSegments(texts, needle) {
   return { perSegment, count: findMatches(joined, needle).length };
 }
 
+// --- speakers and sound (`context` in the transcript document, from ragio/context.py) ----------------
+
+/** Voices that get a colour of their own; the rest share a neutral one. */
+export const VOICE_SLOTS = 6;
+
+/** The people in a passage, named ones first: a list of "Voice 12, Voice 31" tells a reader only
+ * how many there are. `labels` is a source's `speakers`. */
+export function voicesLine(labels) {
+  const named = labels.filter((label) => !/^Voice \d+$/.test(label));
+  const rest = labels.length - named.length;
+  if (!rest) return named.join(', ');
+  if (labels.length === 1) return labels[0];
+  return named.length ? `${named.join(', ')} and ${rest} unnamed ${rest === 1 ? 'voice' : 'voices'}` : `${rest} unnamed voices`;
+}
+
+/** speaker index → colour slot 1…6, by how long each voice speaks. A slot never changes with a filter. */
+export function voiceSlots(speakers) {
+  const ranked = speakers.filter((speaker) => !speaker.minor).sort((a, b) => b.seconds - a.seconds || a.idx - b.idx);
+  return new Map(ranked.slice(0, VOICE_SLOTS).map((speaker, i) => [speaker.idx, i + 1]));
+}
+
+/** The speaker with this number: joined voices leave gaps, so it is not a place in the list. */
+export function speakerOf(context, idx) {
+  return (context && context.speakers.find((speaker) => speaker.idx === idx)) || null;
+}
+
+/** A voice's name as shown: a name nobody has confirmed carries a question mark. */
+export function voiceName(speaker) {
+  return speaker ? speaker.label + (speaker.source === 'suggested' ? '?' : '') : '';
+}
+
+/** Why a voice has its name, in a sentence. */
+export function voiceEvidence(speaker) {
+  if (!speaker.name) return speaker.minor ? '' : 'The episode has not named this voice.';
+  if (speaker.source === 'edited') return 'You named this voice.';
+  const when = speaker.evidence_start === null ? '' : ` at ${fmtTime(speaker.evidence_start)}`;
+  return speaker.source === 'suggested'
+    ? `Suggested by the local model from “${speaker.evidence}”${when}. Not confirmed.`
+    : `Says “${speaker.evidence}”${when}.`;
+}
+
+export function spanText(span) {
+  return span.detail ? `${span.label} (${span.detail})` : span.label;
+}
+
+/** The spans that cover a second. */
+export function spansAt(spans, time) {
+  return spans.filter((span) => span.start <= time && time < span.end);
+}
+
+/** The spans that share at least `least` seconds with [start, end]. */
+export function spansIn(spans, start, end, least = 0) {
+  return spans.filter((span) => Math.min(span.end, end) - Math.max(span.start, start) > least);
+}
+
+/** Everything known about one second: [{kind: 'voice'|'music'|'sound'|'line'|'section', text, speaker?}]. */
+export function spokenNow(doc, time) {
+  if (!doc || !doc.context) return [];
+  const segments = doc.paragraphs.flatMap((para) => para.segments);
+  const segment = segments[segmentAt(segments, time)];
+  const speaker = segment && time <= segment.end + 0.5 ? speakerOf(doc.context, segment.speaker) : null;
+  return [
+    ...(speaker ? [{ kind: 'voice', text: voiceName(speaker), speaker: speaker.idx }] : []),
+    ...spansAt(doc.context.spans, time).map((span) => ({ kind: span.layer, text: spanText(span) })),
+  ];
+}
+
+/**
+ * The lanes of the score: {duration, lanes: [{kind, label, marks: [[start, end], …], speaker?, slot?}]}.
+ * A lane per voice with a colour, most heard first, one for all other voices, then one per layer
+ * that has anything in it. A voice's lines with less than `join` seconds between them are one mark.
+ */
+export function scoreLanes(doc, join = 1.5) {
+  const { speakers, spans, duration } = doc.context;
+  const slots = voiceSlots(speakers);
+  const marks = new Map();
+  for (const segment of doc.paragraphs.flatMap((para) => para.segments)) {
+    const key = slots.has(segment.speaker) ? segment.speaker : 'others';
+    if (!marks.has(key)) marks.set(key, []);
+    const list = marks.get(key), last = list[list.length - 1];
+    if (last && segment.start - last[1] < join) last[1] = Math.max(last[1], segment.end);
+    else list.push([segment.start, segment.end]);
+  }
+  const lanes = [...slots].map(([speaker, slot]) => ({
+    kind: 'voice', speaker, slot, label: voiceName(speakerOf(doc.context, speaker)), marks: marks.get(speaker) || [] }));
+  if (marks.has('others')) lanes.push({ kind: 'others', label: 'Other voices', marks: marks.get('others') });
+  for (const [kind, label] of [['music', 'Music'], ['sound', 'Sounds'], ['line', 'Phone quality'], ['section', 'Sponsors, credits']]) {
+    const inLayer = spans.filter((span) => span.layer === kind).map((span) => [span.start, span.end]);
+    if (inLayer.length) lanes.push({ kind, label, marks: inLayer });
+  }
+  const last = Math.max(1, ...lanes.flatMap((lane) => lane.marks.map((mark) => mark[1])));
+  return { lanes, duration: Math.max(duration || 0, last) };
+}
+
+/** Round times for an axis: about `count` of them, never crowding the end. */
+export function timeTicks(duration, count = 6) {
+  const step = [15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((size) => duration / size <= count) || 7200;
+  return Array.from({ length: Math.ceil(duration / step) }, (_, i) => i * step).filter((tick) => tick <= duration - step * 0.3);
+}
+
 // --- search timeline ------------------------------------------------------------------------------
 
 /** [{year, n}] with the years nobody mentioned it filled in as zero, so time reads evenly. */
@@ -278,4 +378,47 @@ export function statusCounts(episodes) {
   const counts = Object.fromEntries(STATUSES.map((status) => [status, 0]));
   for (const ep of episodes) counts[ep.status] = (counts[ep.status] || 0) + 1;
   return counts;
+}
+
+// --- pipeline -------------------------------------------------------------------------------------
+
+/** A span of time, roughly: 45 → "45 s", 600 → "10 min", 9000 → "2 h 30 min", 300000 → "3 d 11 h". */
+export function fmtSpan(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return `${s} s`;
+  const minutes = Math.round(s / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`;
+}
+
+/** The command line a step runs with these option values, exactly as the server builds it
+ *  (ragio/jobs.py argv): empty, null and unticked options are left out. */
+export function stepCommand(step, values = {}) {
+  const words = ['python', '-m', 'ragio', step.name];
+  for (const option of step.options || []) {
+    const value = values[option.name];
+    if (value === undefined || value === null || value === '' || value === false) continue;
+    if (option.kind === 'bool') words.push(option.flag);
+    else words.push(option.flag, String(value));
+  }
+  return words.join(' ');
+}
+
+/** How far a run has got, and roughly how long it has left: the time per item so far, times the
+ *  items still to do, less the time already spent on the current one. `left` is null until an item
+ *  is finished; `speed` is audio seconds per second, for the steps that hear audio. */
+export function jobProgress(job, now) {
+  const finished = (job.done || 0) + (job.failed || 0);
+  const fraction = job.total ? Math.min(1, finished / job.total) : null;
+  const onItem = job.item_started ? Math.max(0, now - job.item_started) : 0;
+  let left = null;
+  if (job.total && finished > 0 && job.busy > 0) {
+    const each = job.busy / finished;
+    left = Math.max(0, each * (job.total - finished) - Math.min(onItem, each));
+  }
+  const speed = job.audio > 0 && job.busy > 0 ? job.audio / job.busy : null;
+  return { finished, fraction, left, speed, onItem };
 }

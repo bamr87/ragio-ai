@@ -5,8 +5,9 @@ import { test } from 'node:test';
 
 import {
   answerMarkdown, buildHash, citeBibtex, citeMarkdown, citeQuote, citeStart, citeText, findInSegments, findMatches,
-  fmtDuration, fmtTime, highlightParts, itemSource, momentHash, notebookMarkdown, parseAnswer, parseRoute, parseTime, safeUrl,
-  segmentAt, statusCounts, wordAt, wordFrom, wordTo, yearSeries,
+  fmtDuration, fmtSpan, fmtTime, highlightParts, itemSource, jobProgress, momentHash, notebookMarkdown, parseAnswer, parseRoute, parseTime, safeUrl,
+  scoreLanes, segmentAt, spansAt, spansIn, speakerOf, spokenNow, statusCounts, stepCommand, timeTicks, voiceEvidence, voiceName, voiceSlots, voicesLine,
+  wordAt, wordFrom, wordTo, yearSeries,
 } from '../../static/js/core.js';
 
 const SOURCE = {
@@ -175,4 +176,128 @@ test('the notebook as Markdown', () => {
     '— Radiolab, "Memory", 1:00 · [open](http://localhost:8000/#/episode/e2?t=60)', '',
   ].join('\n'));
   assert.equal(notebookMarkdown([]), '# Ragio-Lab notebook\n\n0 moments\n');
+});
+
+// --- speakers and sound ---
+
+const speaker = (idx, seconds, more = {}) => ({ idx, seconds, name: null, source: null, evidence: null, evidence_start: null, label: `Voice ${idx + 1}`, minor: false, ...more });
+const HEARD = {
+  paragraphs: [
+    { segments: [{ start: 0, end: 4, text: 'a', speaker: 0 }, { start: 4, end: 8, text: 'b', speaker: 0 }] },
+    { segments: [{ start: 8, end: 20, text: 'c', speaker: 1 }] },
+    { segments: [{ start: 30, end: 31, text: 'd', speaker: 2 }, { start: 32, end: 33, text: 'e', speaker: null }] },
+  ],
+  context: {
+    duration: 60,
+    speakers: [speaker(0, 8, { name: 'Ada Marsh', label: 'Ada Marsh', source: 'introduced', evidence: "I'm Ada Marsh", evidence_start: 65 }),
+      speaker(1, 12, { name: 'Ines Roth', label: 'Ines Roth', source: 'suggested', evidence: 'the chemist, Ines Roth', evidence_start: 7 }),
+      speaker(2, 1, { label: 'Another voice', minor: true })],
+    spans: [{ layer: 'music', start: 2, end: 10, label: 'Music', detail: 'piano' }, { layer: 'line', start: 8, end: 20, label: 'Phone-quality audio', detail: null }],
+  },
+};
+
+test('spokenNow says who speaks and what is heard at a second, and nothing where nothing is known', () => {
+  assert.deepEqual(spokenNow(HEARD, 3).map((part) => part.text), ['Ada Marsh', 'Music (piano)']);
+  assert.deepEqual(spokenNow(HEARD, 9).map((part) => [part.kind, part.text]), [['voice', 'Ines Roth?'], ['music', 'Music (piano)'], ['line', 'Phone-quality audio']]);
+  assert.deepEqual(spokenNow(HEARD, 25), [], 'nobody is speaking between two lines');
+  assert.deepEqual(spokenNow({ paragraphs: HEARD.paragraphs, context: null }, 3), []);
+  assert.deepEqual(spokenNow(null, 3), []);
+});
+
+test('a name nobody has confirmed is shown as one, with why', () => {
+  const [ada, ines, brief] = HEARD.context.speakers;
+  assert.equal(voiceName(ada), 'Ada Marsh');
+  assert.equal(voiceName(ines), 'Ines Roth?');
+  assert.equal(voiceEvidence(ada), "Says “I'm Ada Marsh” at 1:05.");
+  assert.match(voiceEvidence(ines), /^Suggested by the local model from “the chemist, Ines Roth” at 0:07\. Not confirmed\.$/);
+  assert.equal(voiceEvidence(speaker(4, 90)), 'The episode has not named this voice.');
+  assert.equal(voiceEvidence(brief), '');
+});
+
+test('voiceSlots gives colours to the most heard voices, six at most', () => {
+  assert.deepEqual([...voiceSlots(HEARD.context.speakers)], [[1, 1], [0, 2]], 'a voice barely heard gets none');
+  assert.equal(voiceSlots(Array.from({ length: 9 }, (_, i) => speaker(i, 10))).size, 6);
+});
+
+test('scoreLanes lays the episode out: voices, the others, then the layers that have something', () => {
+  const { lanes, duration } = scoreLanes(HEARD);
+  assert.equal(duration, 60);
+  assert.deepEqual(lanes.map((lane) => [lane.label, lane.marks]), [
+    ['Ines Roth?', [[8, 20]]], ['Ada Marsh', [[0, 8]]], ['Other voices', [[30, 33]]], ['Music', [[2, 10]]], ['Phone quality', [[8, 20]]]]);
+});
+
+test('spans at a second and in a range', () => {
+  const { spans } = HEARD.context;
+  assert.equal(spansAt(spans, 8).length, 2);
+  assert.equal(spansAt(spans, 10).length, 1, 'a span ends before its last second');
+  assert.equal(spansIn(spans, 9, 30, 1).length, 1, 'one second shared is not more than one');
+});
+
+test('a speaker is found by number, because joined voices leave gaps', () => {
+  const context = { speakers: [speaker(0, 5), speaker(4, 9)] };
+  assert.equal(speakerOf(context, 4).label, 'Voice 5');
+  assert.equal(speakerOf(context, 1), null);
+  assert.equal(speakerOf(null, 0), null);
+});
+
+test('timeTicks are round, few and clear of the end', () => {
+  assert.deepEqual(timeTicks(3667), [0, 900, 1800, 2700, 3600].filter((t) => t <= 3667 - 270));
+  assert.deepEqual(timeTicks(33), [0, 15]);
+});
+
+test('voicesLine names who it can and counts the rest', () => {
+  assert.equal(voicesLine(['Voice 20', 'Ada Marsh', 'Voice 3', 'Ines Roth?']), 'Ada Marsh, Ines Roth? and 2 unnamed voices');
+  assert.equal(voicesLine(['Ada Marsh', 'Voice 3']), 'Ada Marsh and 1 unnamed voice');
+  assert.equal(voicesLine(['Voice 4', 'Voice 3']), '2 unnamed voices');
+  assert.equal(voicesLine(['Voice 4']), 'Voice 4');
+  assert.equal(voicesLine(['Ada Marsh']), 'Ada Marsh');
+});
+
+// --- pipeline ---------------------------------------------------------------------------------------
+
+test('the pipeline view has a route of its own', () => {
+  assert.equal(parseRoute('#/pipeline').name, 'pipeline');
+  assert.equal(buildHash('pipeline'), '#/pipeline');
+});
+
+test('fmtSpan rounds a span of time to the units a reader wants', () => {
+  assert.deepEqual([0, 45, 59.4, 600, 3600, 9000, 47 * 3600, 48 * 3600, 300000].map(fmtSpan),
+    ['0 s', '45 s', '59 s', '10 min', '1 h', '2 h 30 min', '47 h', '2 d', '3 d 11 h']);
+  assert.equal(fmtSpan(-5), '0 s');
+  assert.equal(fmtSpan(null), '0 s');
+});
+
+const TRANSCRIBE = {
+  name: 'transcribe',
+  options: [
+    { name: 'limit', flag: '--limit', kind: 'int' },
+    { name: 'retry_failed', flag: '--retry-failed', kind: 'bool' },
+    { name: 'backend', flag: '--backend', kind: 'choice', choices: ['faster-whisper', 'mlx'] },
+  ],
+};
+
+test('stepCommand writes the command the server will run, leaving out what is not set', () => {
+  assert.equal(stepCommand(TRANSCRIBE), 'python -m ragio transcribe');
+  assert.equal(stepCommand(TRANSCRIBE, { limit: null, retry_failed: false, backend: null }), 'python -m ragio transcribe');
+  assert.equal(stepCommand(TRANSCRIBE, { limit: 5, retry_failed: true, backend: 'mlx' }),
+    'python -m ragio transcribe --limit 5 --retry-failed --backend mlx');
+  assert.equal(stepCommand({ name: 'chunk', options: [] }, {}), 'python -m ragio chunk');
+});
+
+test('jobProgress: the share done, the time left from the time per episode so far, and the speed', () => {
+  const now = 10_000;
+  const job = { total: 10, done: 3, failed: 1, busy: 400, audio: 1600, item_started: now - 30 };
+  const p = jobProgress(job, now);
+  assert.equal(p.finished, 4);
+  assert.equal(p.fraction, 0.4);
+  assert.equal(p.left, 100 * 6 - 30);   // 100 s an episode, 6 to go, 30 s into the current one
+  assert.equal(p.speed, 4);
+  assert.equal(p.onItem, 30);
+  // Before an episode is finished there is no estimate; a step that hears no audio has no speed.
+  assert.deepEqual(jobProgress({ total: 5, done: 0, failed: 0, busy: 0, audio: 0, item_started: null }, now),
+    { finished: 0, fraction: 0, left: null, speed: null, onItem: 0 });
+  // A step that cannot know its total (reading the feed) has no share and no estimate.
+  assert.equal(jobProgress({ total: null, done: 0, failed: 0, busy: 0, audio: 0 }, now).fraction, null);
+  // The current episode taking longer than the average never makes the time left negative.
+  assert.equal(jobProgress({ total: 2, done: 1, failed: 0, busy: 100, audio: 0, item_started: now - 500 }, now).left, 0);
 });

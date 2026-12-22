@@ -15,7 +15,7 @@ from typing import Iterator
 
 from llama_index.core import Settings
 
-from . import config, db
+from . import config, context, db
 from .clips import MAX_CLIP_SECONDS
 from .index import load_index
 from .transcript import fmt_ts
@@ -33,6 +33,11 @@ class Passage:
     score: float
     lo_idx: int
     hi_idx: int
+    # From `ragio context`; empty for an episode it has not run on.
+    speakers: list[str] = field(default_factory=list)
+    sounds: list[str] = field(default_factory=list)
+    section: str | None = None   # "Sponsor message" or "Credits" when most of the passage is one
+    dialogue: str = ""           # the text with its speakers named, for the prompt
 
 
 @dataclass
@@ -84,6 +89,11 @@ def retrieve(question: str, neighbors: int = config.NEIGHBOR_WINDOWS) -> list[Ep
             hit.passages.append(passage)
     for hit in by_episode.values():
         hit.passages = _merge_overlaps(sorted(hit.passages, key=lambda p: p.lo_idx))
+    with db.tx() as conn:
+        for p in (p for hit in by_episode.values() for p in hit.passages):
+            about = context.describe(conn, p.episode_id, p.start, p.end)
+            if about:
+                p.speakers, p.sounds, p.section, p.dialogue = (about[k] for k in ("speakers", "sounds", "section", "dialogue"))
     return sorted(by_episode.values(), key=lambda h: h.score, reverse=True)
 
 
@@ -123,7 +133,10 @@ SYSTEM = (
     "You are Ragio, an analyst with access to transcripts of every Radiolab episode. Answer the question "
     "using ONLY the evidence blocks. Cite evidence inline with its label, e.g. [E2 @ 14:02]. If the evidence "
     "doesn't answer the question, say what is and isn't covered rather than guessing. Be specific about which "
-    "episode says what; when multiple episodes touch the topic, contrast them."
+    "episode says what; when multiple episodes touch the topic, contrast them. Where a block names its speakers, "
+    "attribute words to the speaker the block gives them to; a name with a question mark is not certain, and an "
+    "unnamed voice stays unnamed. \"Heard\" lists sounds detected behind the words. A sponsor message is advertising, "
+    "not reporting."
 )
 
 
@@ -138,7 +151,8 @@ def build_prompt(question: str, hits: list[EpisodeHit], max_chars: int = 24_000)
     blocks, sources, used = [], [], 0
     for hit, p in ((hit, p) for hit in hits for p in hit.passages):
         tag = f"E{len(blocks) + 1}"
-        block = (f"[{tag}] {hit.title} ({hit.published}) @ {fmt_ts(p.start)}–{fmt_ts(p.end)}\n{p.text}\n")
+        notes = "".join(f"{name}: {value}\n" for name, value in (("Heard", ", ".join(p.sounds)), ("Part", p.section)) if value)
+        block = (f"[{tag}] {hit.title} ({hit.published}) @ {fmt_ts(p.start)}–{fmt_ts(p.end)}\n{notes}{p.dialogue or p.text}\n")
         if used + len(block) > max_chars:
             break
         used += len(block)
@@ -149,6 +163,7 @@ def build_prompt(question: str, hits: list[EpisodeHit], max_chars: int = 24_000)
             "start_hms": fmt_ts(p.start), "end_hms": fmt_ts(p.end), "score": round(p.score, 4),
             "clip_url": f"/api/clip?ep={hit.episode_id}&start={p.start:.1f}&end={p.end:.1f}",
             "excerpt": p.text[:280] + ("…" if len(p.text) > 280 else ""),
+            "speakers": p.speakers, "sounds": p.sounds, "section": p.section,
         })
     prompt = f"{SYSTEM}\n\n# EVIDENCE\n" + "\n".join(blocks) + f"\n# QUESTION\n{question}\n\n# ANSWER\n"
     return prompt, sources

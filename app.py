@@ -20,6 +20,14 @@ Endpoints
   POST /api/ask/stream        same, as Server-Sent Events (sources first, then tokens)
   GET  /api/clip?ep&start&end MP3 clip cut from the episode (cached)
   POST /api/listen            {"episode_id","start","end","prompt"} → audio-native model answer
+  GET  /api/pipeline          episodes per stage, speed and finish time, runs in progress and past, settings
+  POST /api/jobs              {"stage", "options"} → start a pipeline step as a child process (202)
+  POST /api/jobs/{id}/stop    stop a step the page started (202)
+  GET  /api/jobs/{id}/log     the last lines of its output (text)
+
+The two POSTs under /api/jobs are the only endpoints that change anything. They answer only a
+page opened at localhost that sends X-Ragio-Control: 1 from its own origin, and only while
+RAGIO_JOBS is on (docs/adr/0004-run-pipeline-steps-from-the-page.md).
 """
 from __future__ import annotations
 
@@ -32,13 +40,13 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from qdrant_client.http.exceptions import ApiException as QdrantApiError, UnexpectedResponse as QdrantResponseError
 
-from ragio import __version__, cite, clips, db, index, rag, textsearch, transcript
+from ragio import __version__, cite, clips, config, db, index, jobs, pipeline, rag, textsearch, transcript
 
 log = logging.getLogger("ragio.app")
 
@@ -84,6 +92,11 @@ class ListenRequest(BaseModel):
     start: float
     end: float
     prompt: str = "Describe what you hear: who is speaking, the tone, and any music or sound design."
+
+
+class JobRequest(BaseModel):
+    stage: str
+    options: dict[str, bool | int | str | None] = {}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -166,10 +179,11 @@ def capabilities() -> dict:
 def episodes():
     with db.tx() as conn:
         rows = conn.execute(
-            "SELECT id, title, published, duration_sec, page_url, status, error FROM episodes "
-            "ORDER BY published DESC"
+            "SELECT id, title, published, duration_sec, page_url, status, error, "
+            "EXISTS (SELECT 1 FROM context_runs c WHERE c.episode_id = episodes.id) AS has_context "
+            "FROM episodes ORDER BY published DESC"
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "has_context": bool(r["has_context"])} for r in rows]
 
 
 @app.get("/api/episodes/{episode_id}")
@@ -189,7 +203,9 @@ def episode_transcript(episode_id: str, format: Literal["json", "txt", "vtt", "s
 
     An episode that is not transcribed yet answers JSON with no paragraphs (its `status` says how
     far the pipeline got) and 404 for the file formats, which would otherwise be empty files.
-    `words=true` adds Whisper's word timings to each segment that has them (JSON only).
+    `words=true` adds Whisper's word timings to each segment that has them (JSON only). After
+    `python -m ragio context`, segments and paragraphs name their `speaker` and `context` holds the
+    speakers and what else is heard; before it, `context` is null.
     """
     doc = transcript.load(episode_id, words=words and format == "json")
     if doc is None:
@@ -339,3 +355,77 @@ def listen(req: ListenRequest):
         if _is_outage(exc):
             raise _unavailable(exc) from exc
         raise
+
+
+# --- the pipeline: watch it, and start and stop its steps ---------------------------------------------
+
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def _control(request: Request) -> str | None:
+    """Why this request may not start or stop steps, or None when it may.
+
+    Only a page opened at a loopback name may: a server started with --host 0.0.0.0 still shows
+    other machines the pipeline, but does not let them run it, and a DNS-rebinding page (whose Host
+    is its own name) is refused too."""
+    if not config.JOBS:
+        return "Starting steps from the page is off (RAGIO_JOBS=0). Run them in a terminal."
+    if request.url.hostname not in LOOPBACK:
+        return "Steps can be started only from a page opened at localhost or 127.0.0.1 on this machine."
+    return None
+
+
+def _guard(request: Request) -> None:
+    """403 unless the page may run steps and this request is the page's own: the custom header cannot be
+    sent cross-site without a CORS preflight, which this server never grants, and the origin must match."""
+    reason = _control(request)
+    if reason:
+        raise HTTPException(403, reason)
+    if request.headers.get("x-ragio-control") != "1":
+        raise HTTPException(403, "this request did not come from the Pipeline page (no X-Ragio-Control header)")
+    origin = request.headers.get("origin")
+    if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+        raise HTTPException(403, "a page from another origin may not start or stop steps")
+
+
+@app.get("/api/pipeline")
+def pipeline_overview(request: Request) -> JSONResponse:
+    """Where the archive stands. Reads SQLite and the transcript files only."""
+    return JSONResponse(pipeline.overview(control=_control(request)), headers=NO_STORE)
+
+
+@app.post("/api/jobs", status_code=202)
+def start_job(req: JobRequest, request: Request) -> dict:
+    """Start a step as `python -m ragio <stage> ...`: 422 for an unknown step or option, 409 when a run
+    in progress is in the way. The job comes back `starting`; the step itself marks it `running`."""
+    _guard(request)
+    try:
+        return jobs.launch(req.stage, req.options)
+    except jobs.Refused as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except jobs.Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/jobs/{job_id}/stop", status_code=202)
+def stop_job(job_id: int, request: Request) -> dict:
+    """Ask a step the page started to stop. 404 for an unknown run, 409 for one that is not running or
+    was started elsewhere (a terminal, a timer): stop that one where it runs."""
+    _guard(request)
+    try:
+        return jobs.stop(job_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except jobs.Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/api/jobs/{job_id}/log")
+def job_log(job_id: int, lines: int = Query(200, ge=1, le=2000)) -> PlainTextResponse:
+    """The last lines of a run's output: only a run the page started keeps one."""
+    with db.tx() as conn:
+        row = jobs.get(conn, job_id)
+    text = jobs.tail(row, lines) if row is not None else None
+    if text is None:
+        raise HTTPException(404, f"run {job_id} has no output here: only a step started from the page keeps one")
+    return PlainTextResponse("\n".join(text) + "\n", headers=NO_STORE)

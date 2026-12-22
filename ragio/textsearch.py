@@ -168,7 +168,7 @@ def _hits(conn, match: str, episode_ids: list[str], per_episode: int) -> dict[st
         snippet, highlights, first = _snippet(row["marked"])
         if row["episode_id"] not in segments:
             segments[row["episode_id"]] = db.get_segments(conn, row["episode_id"])
-        segment = _segment_at(segments[row["episode_id"]], row, first)
+        segment, inside = _segment_at(segments[row["episode_id"]], row, first)
         key = (row["episode_id"], segment["idx"] if segment else -1 - row["idx"])
         if key in by_segment:
             # Overlapping windows both hold the segment they share: one mention is one hit, and it
@@ -183,6 +183,7 @@ def _hits(conn, match: str, episode_ids: list[str], per_episode: int) -> dict[st
             "start": start, "end": row["end"], "start_hms": fmt_ts(start),
             "window": row["idx"], "segment": segment["idx"] if segment else None,
             "snippet": snippet, "highlights": highlights,
+            "speaker": _speaker_at(conn, row["episode_id"], segment, inside) if segment else None,
         }
         found.append(hit)
     for episode_id, found in hits.items():
@@ -221,19 +222,29 @@ def _snippet(marked: str) -> tuple[str, list[list[int]], int]:
     return lead + plain[lo:hi] + tail, highlights, first
 
 
-def _segment_at(segments: list, window, offset: int):
-    """The Whisper segment that holds character `offset` of the window's text, or None.
+def _speaker_at(conn, episode_id: str, segment, offset: int) -> str | None:
+    """Who says character `offset` of a segment: their name, or None when nobody has been named."""
+    row = conn.execute(
+        "SELECT s.name, s.source FROM utterances u JOIN speakers s ON s.episode_id = u.episode_id AND s.idx = u.speaker "
+        "WHERE u.episode_id = ? AND u.segment = ? AND u.from_char <= ? AND u.to_char > ?",
+        (episode_id, segment["idx"], offset, offset)).fetchone()
+    return f"{row['name']}{'?' if row['source'] == 'suggested' else ''}" if row and row["name"] else None
+
+
+def _segment_at(segments: list, window, offset: int) -> tuple:
+    """The Whisper segment that holds character `offset` of the window's text, and which of the
+    segment's own characters that is; (None, 0) when there is none.
 
     chunk.py builds a window's text by joining its segments' texts with one space, so walking
     the segments inside the window's time range and adding up lengths finds the segment.
     `segments` is the whole episode's, in order.
     """
-    found, end = None, 0
+    found, begin, end = None, 0, 0
     for segment in segments[bisect_left(segments, window["start"], key=lambda seg: seg["start"]):]:
         if segment["end"] > window["end"]:
             break
-        found = segment
+        found, begin = segment, end
         end += len(segment["text"]) + 1
         if offset < end:
             break
-    return found
+    return found, max(0, offset - begin)
