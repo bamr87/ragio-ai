@@ -228,7 +228,18 @@ ragio asks for word alignment (with flash attention off: whisper.cpp drops word 
 
 Two runs of `transcribe` can share the queue, say one on the GPU and one on the CPU: before each episode a run checks that it is still waiting and that no other live run is on it, so each takes the next episode the other has not. A run started before runs were recorded cannot be seen: stop it first.
 
-Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours. An episode whose transcription fails is marked `failed` with the reason, and later runs skip it: `python -m ragio transcribe --retry-failed` puts those episodes back in the queue.
+Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours. An episode whose download or transcription fails is marked `failed` with the reason, and later runs skip it; see [Troubleshooting the pipeline](#troubleshooting-the-pipeline) to retry it.
+
+## Troubleshooting the pipeline
+
+`python -m ragio status` counts the episodes in each state and lists up to 20 failed episodes (`--failed N` for more) with their id, title and error. The error's prefix names the stage that failed and the command that retries it:
+
+| Error starts with | Cause | Retry |
+|---|---|---|
+| `download:` | the MP3 could not be fetched (timeout, 404, network down) | `python -m ragio download --retry-failed` puts those episodes back to `catalogued` and downloads them again |
+| `transcribe:` | Whisper or ffmpeg failed on the audio | `python -m ragio transcribe --retry-failed` puts those episodes back to `downloaded` and transcribes them again |
+
+Each flag requeues only its own stage's failures. The transcript cache in `data/transcripts/` heals itself: a transcript is written to `<id>.json.part` and moved into place only when complete, and a cached `<id>.json` that does not parse (a truncated write from an older version, a full disk) is deleted and the episode transcribed again, so there is no need to delete it by hand.
 
 ## Configuration
 

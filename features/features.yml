@@ -8,7 +8,7 @@ prd: PRD.md
 features:
   - id: RAGIO-001
     title: Episode catalog
-    description: Parse the Radiolab RSS feed into SQLite with per-episode pipeline status, and download MP3s resumably.
+    description: Parse the Radiolab RSS feed into SQLite with per-episode pipeline status, and download MP3s resumably. `download --retry-failed` requeues failed downloads, and `status` lists failed episodes with their error.
     implemented: true
     status: shipped
     surface: cli
@@ -18,7 +18,7 @@ features:
     tags: [pipeline]
   - id: RAGIO-002
     title: Local Whisper transcription
-    description: Transcribe episodes locally with faster-whisper or mlx-whisper into timestamped segments with word timings, cached as JSON.
+    description: Transcribe episodes locally with faster-whisper or mlx-whisper into timestamped segments with word timings, cached as JSON. The cache heals itself (atomic `.part` + `os.replace` writes; an unreadable transcript is transcribed again), and `transcribe --retry-failed` requeues failed transcriptions.
     implemented: true
     status: shipped
     surface: cli

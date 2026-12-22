@@ -361,5 +361,83 @@ class RetryFailedTests(TranscribeTestCase):
         self.assertEqual(stage.call_args.kwargs["limit"], 2)
 
 
+
+class TranscriptCacheTests(TranscribeTestCase):
+    """The transcript JSON is a cache: a broken file is rebuilt, and a write is never partial."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        with db.tx() as conn:
+            conn.execute(
+                "INSERT INTO episodes (id, title, published, audio_path, status) VALUES (?,?,?,?,?)",
+                ("ep1", "Episode one", "2006-01-01", str(self.audio), "downloaded"),
+            )
+        self.out = config.TRANSCRIPT_DIR / "ep1.json"
+        fake = mock.Mock(return_value={"language": "en", "duration": 1.0,
+                                       "segments": [{"start": 0.0, "end": 1.0, "text": "hi", "words": []}]})
+        patcher = mock.patch.dict(transcribe.BACKENDS, {"fake": fake})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.backend = fake
+
+    def status(self) -> tuple[str, str | None]:
+        with db.tx() as conn:
+            r = conn.execute("SELECT status, error FROM episodes WHERE id='ep1'").fetchone()
+        return r["status"], r["error"]
+
+    def test_a_truncated_cached_transcript_is_transcribed_again(self) -> None:
+        self.out.write_text('{"language": "en", "segments": [{"start": 0.0, "text": "cut of')
+        transcribe.transcribe_pending(backend="fake")
+        self.backend.assert_called_once_with(self.audio)
+        self.assertEqual(self.status(), ("transcribed", None))
+        self.assertEqual(json.loads(self.out.read_text())["segments"][0]["text"], "hi")
+
+    def test_a_cached_transcript_without_segments_is_transcribed_again(self) -> None:
+        self.out.write_text('{"language": "en"}')
+        transcribe.transcribe_pending(backend="fake")
+        self.backend.assert_called_once_with(self.audio)
+        self.assertEqual(self.status(), ("transcribed", None))
+
+    def test_a_valid_cached_transcript_is_reused(self) -> None:
+        self.out.write_text(json.dumps({"segments": [{"start": 0.0, "end": 2.0, "text": "cached"}]}))
+        transcribe.transcribe_pending(backend="fake")
+        self.backend.assert_not_called()
+        self.assertEqual(self.status(), ("transcribed", None))
+
+    def test_the_write_goes_through_a_part_file_and_os_replace(self) -> None:
+        real_replace = os.replace
+        calls = []
+
+        def spy(src, dst):
+            calls.append((Path(src).name, Path(dst).name))
+            return real_replace(src, dst)
+
+        with mock.patch.object(transcribe.os, "replace", side_effect=spy):
+            transcribe.transcribe_pending(backend="fake")
+        self.assertEqual(calls, [("ep1.json.part", "ep1.json")])
+        self.assertTrue(self.out.exists())
+        self.assertEqual(list(config.TRANSCRIPT_DIR.glob("*.part")), [])
+        self.assertEqual(self.status(), ("transcribed", None))
+
+    def test_a_result_that_cannot_be_serialised_leaves_no_transcript(self) -> None:
+        self.backend.return_value = {"segments": [{"start": 0.0, "end": 1.0, "text": object()}]}
+        transcribe.transcribe_pending(backend="fake")
+        self.assertFalse(self.out.exists())
+        self.assertEqual(list(config.TRANSCRIPT_DIR.iterdir()), [])
+        status, error = self.status()
+        self.assertEqual(status, "failed")
+        self.assertTrue(error.startswith("transcribe:"))
+        # The next retry transcribes from scratch instead of reading a half-written file.
+        self.backend.return_value = {"segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]}
+        transcribe.transcribe_pending(backend="fake", retry_failed=True)
+        self.assertEqual(self.status(), ("transcribed", None))
+
+    def test_an_interrupted_write_leaves_no_transcript(self) -> None:
+        with mock.patch.object(transcribe.os, "replace", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            transcribe.write_transcript(self.out, {"segments": []})
+        self.assertEqual(list(config.TRANSCRIPT_DIR.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

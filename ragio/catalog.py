@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
@@ -80,8 +81,22 @@ def _read_feed(feed_url: str) -> tuple[int, int]:
     return n_new, len(feed.entries)
 
 
-def download_audio(limit: int | None = None, sleep: float = 1.0) -> None:
+def requeue_failed(conn: sqlite3.Connection) -> int:
+    """Put every episode whose download failed back to `catalogued`, so the next run retries it.
+
+    Only failures recorded by this stage (`error` starts with `download:`); a failed transcription
+    stays failed (`transcribe --retry-failed` handles those).
+    """
+    return conn.execute(
+        "UPDATE episodes SET status='catalogued', error=NULL, updated_at=CURRENT_TIMESTAMP "
+        "WHERE status='failed' AND error LIKE 'download:%'"
+    ).rowcount
+
+
+def download_audio(limit: int | None = None, sleep: float = 1.0, retry_failed: bool = False) -> None:
     with db.tx() as conn:
+        if retry_failed:
+            print(f"download: {requeue_failed(conn)} failed episodes back in the queue")
         todo = db.episodes_with_status(conn, "catalogued")
     if limit:
         todo = todo[:limit]
