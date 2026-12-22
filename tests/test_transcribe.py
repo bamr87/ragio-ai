@@ -225,10 +225,18 @@ class WhisperCppBackendTests(TranscribeTestCase):
             self.assertIn(flag, args)
         self.assertTrue(args[args.index("-f") + 1].endswith(".wav"), "it reads the audio ffmpeg decoded")
 
+    def test_voice_detection_cuts_as_faster_whisper_does(self) -> None:
+        transcribe._transcribe_whispercpp(self.audio)
+        args = self.args()
+        for flag, value in (("-vspd", "0"), ("-vsd", "2000"), ("-vp", "400")):
+            self.assertEqual(args[args.index(flag) + 1], value, flag)
+
     def test_no_voice_detector_transcribes_every_second(self) -> None:
         with mock.patch.object(config, "WHISPERCPP_VAD_MODEL", ""):
             transcribe._transcribe_whispercpp(self.audio)
-        self.assertNotIn("--vad", self.args())
+        args = self.args()
+        self.assertNotIn("--vad", args)
+        self.assertNotIn("-vsd", args, "no voice detector, no voice-detector settings")
 
     def test_a_failed_run_names_the_error_line(self) -> None:
         self.write_cli(fail=True)
