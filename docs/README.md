@@ -29,7 +29,7 @@
 
 | Document | What it covers |
 | --- | --- |
-| [`docs/plans/episode-facts-from-schemas.md`](plans/episode-facts-from-schemas.md) | A proposed plan for collecting structured facts about every episode (its type, its sponsors, its credits, and what each type of episode carries) from schema files that apply by rule and inherit from one another, with every value traceable… |
+| [`docs/plans/episode-facts-from-schemas.md`](plans/episode-facts-from-schemas.md) | A proposed plan for collecting structured facts about every episode (its type, its sponsors, its credits, and what each type of episode carries) from schema files that apply by rule and inherit from one another, so that all episodes can be… |
 | [`docs/plans/explore-the-archive.md`](plans/explore-the-archive.md) | A proposed plan to measure and enrich ragio's data (voices and names, episode summaries, passage vectors) and to let readers explore it in the web app as people, maps and timelines, phase by phase, each with a measured exit. |
 
 <!-- AUTO:docs-index:end -->

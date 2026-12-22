@@ -1,7 +1,8 @@
 # Plan: episode facts from schemas that inherit
 
-> A proposed plan for collecting structured facts about every episode (its type, its sponsors, its credits, and what each type of episode carries) from schema files that apply by rule and inherit from one another, with every value traceable to the moment or feed field it came from.
+> A proposed plan for collecting structured facts about every episode (its type, its sponsors, its credits, and what each type of episode carries) from schema files that apply by rule and inherit from one another, so that all episodes can be queried, organised and grouped by those facts in the web app and for analytics, with every value traceable to the moment or feed field it came from.
 
+- **Goal**: query, organise and group every episode by the structured data elements they share (type, show, series, sponsor, year, people, places, length, sound), both in the web app and for analytics, from facts that are complete, consistent enough to group on, and open about where each came from.
 - **Status**: proposed, 2026-12-22, by an agent for the maintainer. Nothing here is a requirement or a feature until the maintainer approves it ([constitution](../constitution.md) § 4).
 - **Measured on**: the 626 indexed episodes on that date. The 55 being re-transcribed are left out.
 - **Related**:
@@ -38,12 +39,13 @@ title: Sponsorship
 applies_to: all                # every episode
 scope: span                    # each value belongs to a stretch of audio, not the whole episode
 fields:
-  sponsor:   {type: entity, kind: organization, required: true}
-  kind:      {enum: [underwriting, advertisement, house-promo, membership-appeal]}
-  origin:    {enum: [as-produced, inserted-at-download], required: true}
-  placement: {enum: [pre-roll, mid-roll, post-roll, in-credits]}
-  read_by:   {type: entity, kind: person}         # a host-read spot or a produced one
-  offer:     {type: text}
+  sponsor:   {type: entity, kind: organization, required: true, facet: true}
+  kind:      {enum: [underwriting, advertisement, house-promo, membership-appeal], facet: true}
+  origin:    {enum: [as-produced, inserted-at-download], required: true, facet: true}
+  placement: {enum: [pre-roll, mid-roll, post-roll, in-credits], facet: true}
+  read_by:   {type: entity, kind: person, facet: true}   # a host-read spot or a produced one
+  offer:     {type: text}                                # free text: shown, never grouped
+  seconds:   {type: number, measure: seconds}            # the span's length, to add up
 find:
   - spans: section/Sponsor message                # from the scan (RAGIO-023)
   - spans: repeated-across-episodes                # § 3.0.3
@@ -89,6 +91,31 @@ Two new tables, both in `data/` (never committed):
 - **Inserted material is labelled, not hidden.** The transcript still shows it, marked "inserted at download". What changes is that retrieval and answers leave it out (§ 3.2.4).
 - **Each schema shows its coverage:** how many episodes it applies to, how much is filled, how much is confirmed, and when it last ran.
 
+### 2.4 Querying, grouping and analytics
+
+This is what the facts are for. A schema declares how each field is used:
+- **`facet: true`** for fields to filter and group by: types, show, series, sponsor, origin, year, people, places.
+- **`measure: seconds`** or **`measure: count`** for fields to add up: minutes of sponsor messages, music, a guest's talk time, the number of sponsors.
+
+A field becomes a facet only when its values come from a closed list or from `entities`. Free text can't be grouped, so "the Sloan Foundation" and "Alfred P. Sloan Foundation" must already be one entity.
+
+- **One table to query.** After each `ragio facts` run, `episode_facets` is rebuilt in SQLite. It holds one row per episode, facet and value: a rerun of a live show has two type rows, and an episode with three sponsors has three sponsor rows. Every filter and grouping reads it, so a query over 681 episodes is a single SQLite query, with no new database.
+- **Inheritance counts in queries.** Asking for `presents` also finds `spin-off` episodes, because `spin-off` extends `presents`. Asking for `rerun` finds updates. The schema tree is the hierarchy you group by.
+- **One query, three ways in.** A query has filters (field, operator, value), up to two group-by facets, optionally by year, and a measure. The same query runs:
+  - from `ragio query` in the terminal, as a table, CSV or JSON;
+  - from a read-only `GET /api/query` for the web app;
+  - from a link: the page's URL carries the query, so a grouping can be bookmarked or saved to the notebook.
+- **Every number opens its episodes.** A count, a cell or a bar lists the episodes behind it, and each fact behind them shows its evidence. Analytics stay traceable down to the moment.
+- **Exports carry facts, not content.** For outside analysis, `ragio query --csv` writes episode ids, titles, dates, facts and time ranges, never transcript text or audio (NFR5). A fact's evidence is exported as its time range, not its words.
+- **Coverage is part of every answer.** A grouping says how many of the matching episodes have the fact at all, and how many values are confirmed or only suggested. "Not known" is its own group, never left out silently.
+
+Some questions this answers on day one, from the base schemas:
+- the show's own sponsors by year and by episode type, apart from what was inserted at download;
+- reruns and updates by year, and which episodes they repeat;
+- series and their parts, in order;
+- how long each type of episode runs, and how its length has changed over the years;
+- the share of music, phone tape or sponsor time by type and by year (from RAGIO-023's spans, as measures).
+
 ## 3. Phases
 
 ### 3.0 Ground truth first
@@ -108,9 +135,16 @@ Exit: the check set exists, and the repeat finder's precision and recall on it a
 1. **The loader and lint.** `schemas/` with a loader that resolves inheritance and traits and validates each schema's value shapes as a JSON Schema subset. CI runs the lint.
 2. **Storage and the step.** The `facts` and `entities` tables, and a `ragio facts` step tracked as a run (ADR 0004) and shown on the Pipeline page.
 3. **`ragio schemas`:** prints the tree, which episodes each schema applies to, its coverage and what is stale.
-4. **Offline tests,** on the invented corpus (`tests/corpus.py`): inheritance and narrowing, a conflict rejected, applicability changing with types, a reader's value surviving a run, stale values after a version bump.
+4. **The query layer (§ 2.4):** `episode_facets`, rebuilt after each run, with `ragio query`, `GET /api/query` and the URL form of a query. Inheritance-aware type filters, coverage and a "not known" group in every result.
+5. **Offline tests,** on the invented corpus (`tests/corpus.py`):
+   - inheritance and narrowing, and a conflicting schema rejected;
+   - applicability changing with types;
+   - a reader's value surviving a run, and stale values after a version bump;
+   - a query for a parent type finding its children;
+   - groupings that add up to their total, with "not known" counted;
+   - an export holding no transcript text.
 
-Exit: the tests pass and the lint runs in CI.
+Exit: the tests pass, the lint runs in CI, and a query over the archive answers in well under a second.
 
 ### 3.2 The base schemas: episode, sponsorship, credits
 
@@ -139,15 +173,26 @@ Exit: each type schema measured on its check-set rows.
 
 Each view reads new GET endpoints that only read. Confirming or correcting a value from the page is a write, guarded as ADR 0004's endpoints are (loopback, header, Origin), and needs its own ADR. Each view comes with a table view, and every value or mark plays or opens its evidence.
 
-1. **Facts on the episode page.** A panel grouped by schema, in inheritance order. Each value comes with its evidence and how it was made, and suggestions carry their question mark. A line says which schemas apply and why.
-2. **The schemas page.** The tree, each schema's fields and version, its coverage, what is stale, and the runs that filled it. Opening a schema lists its episodes.
-3. **Sponsors over time:**
+1. **The Episodes explorer,** replacing today's list, which filters by title and pipeline stage only:
+   - **Facets down the side,** each value with its count: type (as the schema tree, so a parent can be opened to its children), show, series, sponsor, origin, decade and year, people, places, length bands. Choosing values narrows the list, and every count updates.
+   - **Group by any facet,** or two: episodes in sections by type, by series in part order, or by sponsor within each decade. Each section shows its count and total length.
+   - **Sort** by date, length or any measure.
+   - **The URL holds the query,** so a view can be bookmarked or saved to the notebook.
+   - **Coverage on every facet:** how many episodes it is known for. "Not known" can be chosen like any other value.
+2. **Analytics:**
+   - a pivot of any two facets, or a facet against years, with a measure: episodes, minutes, sponsor messages, or a share;
+   - beside it, one chart drawn from the same numbers: one axis, years along the bottom, small multiples rather than stacked colours;
+   - every cell or bar opens the episodes behind it in the explorer;
+   - ready-made views for the questions in § 2.4, of which sponsors over time is the first.
+3. **Sponsors over time,** the first ready-made view:
    - one row per sponsor, with episodes along the years;
    - split by origin (as produced or inserted at download), and by episode type as small multiples;
    - every mark lists its sponsor messages, and each plays.
 
    Today's data already tells a story: science foundations underwrote the show as it was made, while what is inserted now is the same few ads in every episode, whatever its year.
-4. **Facts in search and ask.** Filter by type, sponsor, show or series. Answers can cite facts with their evidence, for example that an episode is a rerun, of which episode, and how the rerun says so.
+4. **Facts on the episode page.** A panel grouped by schema, in inheritance order. Each value comes with its evidence and how it was made, and suggestions carry their question mark. A line says which schemas apply and why. Every value links to the explorer filtered by it: "all episodes with this sponsor".
+5. **The schemas page.** The tree, each schema's fields and version, which fields are facets or measures, its coverage, what is stale, and the runs that filled it. Opening a schema lists its episodes in the explorer.
+6. **Facts in search and ask.** The explorer's facets also filter search and ask: by type, sponsor, show or series. Answers can cite facts with their evidence, for example that an episode is a rerun, of which episode, and how the rerun says so.
 
 Exit: each view works on the test corpus and the real archive, passes the UI's static checks, and is in the feature catalog with screenshots (desktop light, mobile dark).
 
@@ -167,11 +212,12 @@ No code changes for a new schema unless it needs a new kind of rule.
 | 3.0.1 check set | agent drafts, maintainer checks | a few hours of checking | — |
 | 3.0.2 feed | network (feed only), CPU | minutes | — |
 | 3.0.3 repeat finder | CPU | minutes (the first pass took under a minute) | — |
-| 3.1 registry, store, tests | code | one PR, with an ADR | — |
+| 3.1 registry, store, query layer, tests | code | one or two PRs, with an ADR | — |
 | 3.2 base schemas | CPU rules; GPU model for what rules leave | rules in minutes; time the model on 10 episodes first | GPU idle |
 | 3.2.4 index without inserted material | GPU, embedding model | about 7 minutes | eval set (the explore plan's § 4.0.3) |
 | 3.3 type schemas | mostly rules; model for traits | time on 10 episodes first | 3.2 |
-| 3.4 views | — | one PR per view | the facts each reads |
+| 3.4.1–3.4.2 explorer and analytics | — | one PR each | the query layer and the base schemas |
+| 3.4.3–3.4.6 other views | — | one PR per view | the facts each reads |
 
 ## 5. Decisions for the maintainer
 
@@ -181,6 +227,8 @@ No code changes for a new schema unless it needs a new kind of rule.
 4. **Whether to read the feed again** for the fields the catalog drops today.
 5. **How far entities go:** organisations only at first, or people too. People overlap with the explore plan's voice work and its voiceprint decision.
 6. **The bar for dropping the question mark:** the precision that model values must reach on the check set.
+7. **Which fields are facets first:** the plan proposes type, show, series, sponsor, origin, year, people, places and length bands, with minutes and counts as measures.
+8. **Exports for analytics:** whether `ragio query --csv` may leave the machine at all. It carries facts and time ranges, never transcript text or audio; even so, it stays personal research use (NFR5).
 
 ## 6. Proposed features (added to `features/features.yml` and the PRD only when approved)
 
@@ -188,6 +236,9 @@ No code changes for a new schema unless it needs a new kind of rule.
 | --- | --- | --- |
 | Repeated and inserted material | Finds material repeated across episodes, labels what was inserted at download, and keeps it out of answers | RAGIO-023, RAGIO-005 |
 | Schema registry and fact store | Schema files with inheritance and traits, versioned facts with evidence and provenance, `ragio facts` and `ragio schemas` | RAGIO-024 |
+| Episode query | Facets and measures from the schemas, `episode_facets`, `ragio query` (table, CSV, JSON) and `GET /api/query`, inheritance-aware and with coverage | — |
+| Episodes explorer | Facets with counts, group by one or two facets, sorting, queries in the URL | RAGIO-009 |
+| Analytics | Pivots of facets against facets or years with a measure, one chart beside each, every number opening its episodes | RAGIO-009 |
 | Episode types | Types as facts with evidence, deciding which schemas apply | RAGIO-001 |
 | Sponsorship facts | Sponsor, kind, origin, placement, reader and offer for every sponsor message | RAGIO-023 |
 | Type schemas | Rerun, update, series, presents, spin-off, live, mixtape, and the traits | — |
