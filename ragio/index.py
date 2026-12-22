@@ -18,7 +18,7 @@ from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.llms.ollama import Ollama
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 
-from . import config, db
+from . import config, context, db, jobs
 
 NAMESPACE = uuid.UUID("7d3a4f7e-2d0b-4b83-9d2c-000000000001")
 
@@ -56,18 +56,32 @@ def load_index(collection: str) -> VectorStoreIndex:
     return VectorStoreIndex.from_vector_store(vector_store(collection))
 
 
+def window_text(ep, window, about: dict | None) -> str:
+    """What gets embedded for a window: its episode and its words and, where the audio has been
+    listened to, a line each for the people named in it, what else is heard and the part it is.
+    A name on every turn, or a "Voice 12", made the words themselves harder to find (measured:
+    docs/adr/0003). The windows are the same either way, and so are their ids."""
+    head = f"Radiolab — {ep['title']} ({ep['published']})"
+    if not about:
+        return f"{head}\n\n{window['text']}"
+    notes = [("Speakers", ", ".join(about["named"])), ("Heard", ", ".join(about["sounds"])), ("Part", about["section"])]
+    return "\n".join([head, *(f"{name}: {value}" for name, value in notes if value), "", window["text"]])
+
+
 def _window_nodes(conn, ep) -> list[TextNode]:
     nodes = []
-    for w in db.get_windows(conn, ep["id"], 0, 10**9):
+    for w, about in context.windows(conn, ep["id"]):
         nodes.append(TextNode(
             id_=node_id(ep["id"], w["idx"]),
-            text=f"Radiolab — {ep['title']} ({ep['published']})\n\n{w['text']}",
+            text=window_text(ep, w, about),
             metadata={
                 "episode_id": ep["id"], "idx": w["idx"], "title": ep["title"],
                 "published": ep["published"] or "", "start": w["start"], "end": w["end"],
                 "page_url": ep["page_url"] or "",
+                "speakers": about["speakers"] if about else [], "sounds": about["sounds"] if about else [],
+                "section": (about["section"] if about else None) or "",
             },
-            excluded_embed_metadata_keys=["episode_id", "idx", "start", "end", "page_url"],
+            excluded_embed_metadata_keys=["episode_id", "idx", "start", "end", "page_url", "speakers", "sounds", "section"],
             excluded_llm_metadata_keys=["episode_id", "idx", "page_url"],
         ))
     return nodes
@@ -81,17 +95,21 @@ def index_segments(recreate: bool = False, batch_episodes: int = 10) -> None:
     store = vector_store(config.SEGMENT_COLLECTION)
     ctx = StorageContext.from_defaults(vector_store=store)
     with db.tx() as conn:
-        todo = db.episodes_with_status(conn, "chunked")
+        todo = db.episodes_to_index(conn)
     print(f"index: {len(todo)} episodes → {config.SEGMENT_COLLECTION}")
-    for i in range(0, len(todo), batch_episodes):
-        batch = todo[i:i + batch_episodes]
-        with db.tx() as conn:
-            nodes = [n for ep in batch for n in _window_nodes(conn, ep)]
-        VectorStoreIndex(nodes=nodes, storage_context=ctx, show_progress=True)
-        with db.tx() as conn:
-            for ep in batch:
-                db.set_status(conn, ep["id"], "indexed")
-        print(f"  ✓ {len(nodes)} windows from {len(batch)} episodes")
+    with jobs.track("index", len(todo), {"recreate": recreate}) as job:
+        for i in range(0, len(todo), batch_episodes):
+            batch = todo[i:i + batch_episodes]
+            job.item(batch[0]["id"], batch[0]["title"] + (f" and {len(batch) - 1} more" if len(batch) > 1 else ""))
+            with db.tx() as conn:
+                nodes = [n for ep in batch for n in _window_nodes(conn, ep)]
+            VectorStoreIndex(nodes=nodes, storage_context=ctx, show_progress=True)
+            with db.tx() as conn:
+                for ep in batch:
+                    db.set_status(conn, ep["id"], "indexed")
+                    conn.execute("UPDATE context_runs SET embedded=1 WHERE episode_id=?", (ep["id"],))
+            print(f"  ✓ {len(nodes)} windows from {len(batch)} episodes")
+            job.advance(count=len(batch))
 
 
 SUMMARY_PROMPT = (
@@ -114,19 +132,22 @@ def index_episode_summaries(recreate: bool = False, max_chars: int = 60_000) -> 
     with db.tx() as conn:
         eps = conn.execute("SELECT * FROM episodes WHERE status='indexed' ORDER BY published").fetchall()
     print(f"summaries: {len(eps)} episodes → {config.EPISODE_COLLECTION}")
-    for ep in eps:
-        with db.tx() as conn:
-            summary = ep["summary"]
-            if not summary:
-                text = db.episode_text(conn, ep["id"])[:max_chars]
-                summary = Settings.llm.complete(SUMMARY_PROMPT.format(title=ep["title"], text=text)).text.strip()
-                conn.execute("UPDATE episodes SET summary=? WHERE id=?", (summary, ep["id"]))
-        node = TextNode(
-            id_=node_id(ep["id"]),
-            text=f"Radiolab — {ep['title']} ({ep['published']})\n\n{summary}",
-            metadata={"episode_id": ep["id"], "title": ep["title"], "published": ep["published"] or "",
-                      "page_url": ep["page_url"] or "", "duration_sec": ep["duration_sec"] or 0},
-            excluded_embed_metadata_keys=["episode_id", "page_url", "duration_sec"],
-        )
-        VectorStoreIndex(nodes=[node], storage_context=ctx)
-        print(f"  ✓ {ep['title'][:70]}")
+    with jobs.track("summaries", len(eps), {"recreate": recreate}) as job:
+        for ep in eps:
+            job.item(ep["id"], ep["title"])
+            with db.tx() as conn:
+                summary = ep["summary"]
+                if not summary:
+                    text = db.episode_text(conn, ep["id"])[:max_chars]
+                    summary = Settings.llm.complete(SUMMARY_PROMPT.format(title=ep["title"], text=text)).text.strip()
+                    conn.execute("UPDATE episodes SET summary=? WHERE id=?", (summary, ep["id"]))
+            node = TextNode(
+                id_=node_id(ep["id"]),
+                text=f"Radiolab — {ep['title']} ({ep['published']})\n\n{summary}",
+                metadata={"episode_id": ep["id"], "title": ep["title"], "published": ep["published"] or "",
+                          "page_url": ep["page_url"] or "", "duration_sec": ep["duration_sec"] or 0},
+                excluded_embed_metadata_keys=["episode_id", "page_url", "duration_sec"],
+            )
+            VectorStoreIndex(nodes=[node], storage_context=ctx)
+            print(f"  ✓ {ep['title'][:70]}")
+            job.advance()

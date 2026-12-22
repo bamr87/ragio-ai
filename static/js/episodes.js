@@ -14,7 +14,8 @@ export function render(main, { params, ready }) {
   main.append(
     h('div', { class: 'view-head' },
       h('h1', {}, 'Episodes'),
-      h('p', { class: 'lede' }, 'Everything in the feed, and how far the pipeline has taken each one.')),
+      h('p', { class: 'lede' }, 'Everything in the feed, and how far the pipeline has taken each one. ',
+        h('a', { href: '#/pipeline' }, 'Watch and run the pipeline'), '.')),
     body);
 
   function apply() {
@@ -61,6 +62,7 @@ export function render(main, { params, ready }) {
       h('span', { class: 'episode-date' }, ep.published || '—'),
       h('div', { class: 'episode-main' },
         h('a', { class: 'episode-title', href: buildHash('episode', ep.id) }, ep.title),
+        ep.has_context ? h('span', { class: 'meta episode-context' }, 'speakers and sound') : null,
         ep.status === 'failed' && ep.error ? h('p', { class: 'episode-error' }, ep.error) : null),
       h('span', { class: 'meta episode-duration' }, fmtDuration(ep.duration_sec)),
       h('span', { class: 'episode-status' }, statusBadge(ep.status)));

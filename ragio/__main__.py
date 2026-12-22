@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
+import time
 from pathlib import Path
 
 # Resolved from the package, not the working directory, so `eval` works from anywhere.
@@ -23,13 +25,25 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--limit", type=int, help="download at most N pending episodes")
     t = sub.add_parser("transcribe", help="run Whisper on downloaded episodes")
     t.add_argument("--limit", type=int, help="transcribe at most N downloaded episodes")
-    t.add_argument("--backend", choices=["faster-whisper", "mlx"], help="override RAGIO_WHISPER_BACKEND")
+    t.add_argument("--backend", choices=["faster-whisper", "mlx", "whispercpp"], help="override RAGIO_WHISPER_BACKEND")
     t.add_argument("--retry-failed", action="store_true",
                    help="first put episodes whose transcription failed back in the queue")
+    c = sub.add_parser("context", help="who speaks when, and the music and sounds behind the words",
+                       description="Listens to each transcribed episode once (cached in data/context/). Fetches three small "
+                                   "models into data/models/ the first time.")
+    c.add_argument("--limit", type=int, help="do at most N episodes")
+    c.add_argument("--episode", help="only this episode id, done or not")
+    c.add_argument("--redo", action="store_true", help="listen again instead of using the cached scan")
+    c.add_argument("--suggest-names", action="store_true",
+                   help="ask the local LLM who unnamed voices are; keeps only names the transcript bears out (needs Ollama)")
+    sp = sub.add_parser("speakers", help="list an episode's voices, or name them")
+    sp.add_argument("episode_id")
+    sp.add_argument("--name", action="append", default=[], metavar='N="NAME"', help='name voice N; an empty name clears it')
     sub.add_parser("chunk", help="merge Whisper segments into retrieval windows")
     i = sub.add_parser("index", help="embed windows into Qdrant")
     i.add_argument("--recreate", action="store_true", help="drop and rebuild the Qdrant collection(s) first")
     i.add_argument("--summaries", action="store_true", help="also build the per-episode summary index (needs LLM)")
+    sub.add_parser("update", help="make new transcripts searchable: chunk, then context, then index")
     a = sub.add_parser("ask", help="one-shot question from the terminal")
     a.add_argument("question")
     a.add_argument("--cite", choices=["text", "md", "bibtex", "json"],
@@ -68,6 +82,26 @@ def main(argv: list[str] | None = None) -> None:
         from .transcribe import transcribe_pending
         transcribe_pending(limit=args.limit, backend=args.backend or config.WHISPER_BACKEND,
                            retry_failed=args.retry_failed)
+    elif args.cmd == "context":
+        from .context import context_pending
+        context_pending(limit=args.limit, episode=args.episode, redo=args.redo, names=args.suggest_names)
+    elif args.cmd == "speakers":
+        from . import context, db
+        from .transcript import fmt_ts
+        for given in args.name:
+            number, sep, name = given.partition("=")
+            if not sep or not number.strip().isdigit() or int(number) < 1:
+                p.error(f"--name takes a voice number and a name, like 3=\"Robert Sapolsky\", not {given!r}")
+            context.rename(args.episode_id, int(number) - 1, name)
+        with db.tx() as conn:
+            found = context.load(conn, args.episode_id, joined=False)
+        if found is None:
+            raise SystemExit(f"speakers: no context for {args.episode_id}: run `python -m ragio context --episode {args.episode_id}`")
+        for s in found["speakers"]:
+            why = {"introduced": "says so", "suggested": "suggested", "edited": "named by you"}.get(s["source"], "")
+            if s["evidence"]:
+                why += f" at {fmt_ts(s['evidence_start'] or 0)}: “{s['evidence']}”"
+            print(f"  {s['idx'] + 1:>3}  {s['label'][:32]:32} {fmt_ts(s['seconds']):>7}  {why}")
     elif args.cmd == "chunk":
         from .chunk import chunk_pending
         chunk_pending()
@@ -76,6 +110,16 @@ def main(argv: list[str] | None = None) -> None:
         index_segments(recreate=args.recreate)
         if args.summaries:
             index_episode_summaries(recreate=args.recreate)
+    elif args.cmd == "update":
+        from . import jobs
+        from .chunk import chunk_pending
+        from .context import context_pending
+        from .index import index_segments
+        with jobs.track("update", 3) as job:
+            for name, run in (("chunk", chunk_pending), ("context", context_pending), ("index", index_segments)):
+                job.item(name, jobs.STEPS[name].label)
+                run()
+                job.advance()
     elif args.cmd == "ask":
         from .rag import ask
         out = ask(args.question)
@@ -132,10 +176,19 @@ def main(argv: list[str] | None = None) -> None:
         for r in rows:
             print(f"{r['status']:>12}: {r['n']}")
         print(f"{'windows':>12}: {n_win}")
+        from . import jobs
+        with db.tx() as conn:
+            running = jobs.active(conn, time.time())
+        for job in running:
+            now_on = f", on {job['item_title']}" if job["item_title"] else ""
+            print(f"{'running':>12}: {job['stage']} {job['done'] + job['failed']}/{job['total'] if job['total'] is not None else '?'}"
+                  f" ({jobs.origin_label(job)}){now_on}")
     elif args.cmd == "eval":
         from .evaluate import run_eval
         run_eval(args.file)
 
 
 if __name__ == "__main__":
+    from .jobs import stop_on_sigterm
+    signal.signal(signal.SIGTERM, stop_on_sigterm)  # a stopped step unwinds, so its run is recorded as stopped
     main(sys.argv[1:])

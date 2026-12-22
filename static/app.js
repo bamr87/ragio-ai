@@ -1,4 +1,4 @@
-// Ragio-Lab's UI: one page, five views, no build step. This file is the shell: it routes
+// Ragio-Lab's UI: one page, six views, no build step. This file is the shell: it routes
 // location.hash to a view (static/js/<view>.js), keeps the header honest about what is running,
 // and owns the keyboard. See DESIGN.md § 6.1.
 
@@ -7,6 +7,7 @@ import * as ask from './js/ask.js';
 import * as episode from './js/episode.js';
 import * as episodes from './js/episodes.js';
 import * as notebook from './js/notebook.js';
+import * as pipeline from './js/pipeline.js';
 import { initPlayer, playerState, saveNow, seekBy, toggle } from './js/player.js';
 import * as search from './js/search.js';
 import { fill, h, icon, navigate, notice, store } from './js/ui.js';
@@ -20,8 +21,8 @@ const notfound = {
     return { destroy: () => {} };
   },
 };
-const VIEWS = { ask, search, episodes, episode, notebook, notfound };
-const TITLES = { ask: 'Ask', search: 'Search', episodes: 'Episodes', episode: 'Episode', notebook: 'Notebook', notfound: 'Not found' };
+const VIEWS = { ask, search, episodes, episode, notebook, pipeline, notfound };
+const TITLES = { ask: 'Ask', search: 'Search', episodes: 'Episodes', episode: 'Episode', notebook: 'Notebook', pipeline: 'Pipeline', notfound: 'Not found' };
 
 const main = document.getElementById('main-content');
 const scrolls = new Map();  // hash → how far down the reader was, for Back and Forward

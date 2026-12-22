@@ -4,9 +4,10 @@
 // is being spoken (the caption) and tells the rest of the page (`ragio:tick`), which is how the
 // transcript follows along.
 
-import { fmtTime, momentHash, segmentAt } from './core.js';
+import { fmtTime, momentHash, segmentAt, spokenNow, voiceSlots } from './core.js';
 import { save } from './notebook.js';
-import { api, fill, icon, navigate, prose, store, toast } from './ui.js';
+import { voiceMark } from './score.js';
+import { api, fill, h, icon, navigate, prose, store, toast } from './ui.js';
 
 const audio = new Audio();
 audio.preload = 'none';
@@ -15,6 +16,8 @@ const state = {
   episodeId: null,
   episode: null,     // {id, title, published, page_url, …} once the transcript has loaded
   segments: [],      // every segment of the episode, in order: the captions
+  doc: null,         // the transcript document: who speaks, and what is heard, at each second
+  heard: '',         // what the "now" line shows, so a tick that changes nothing does nothing
   index: -1,         // the segment being spoken
   stopAt: null,      // pause here: the end of the cited range
   pendingStart: null,
@@ -65,6 +68,7 @@ function load(episodeId, start, title) {
     state.episodeId = episodeId;
     state.episode = null;
     state.segments = [];
+    state.doc = null;
     state.index = -1;
     state.pendingStart = start;
     // The #t= media fragment starts the download at that second; loadedmetadata double-checks it.
@@ -74,6 +78,7 @@ function load(episodeId, start, title) {
     getTranscript(episodeId).then((doc) => {
       if (state.episodeId !== episodeId) return;
       state.episode = doc.episode;
+      state.doc = doc;
       state.segments = doc.paragraphs.flatMap((p) => p.segments);
       el.title.textContent = doc.episode.title;
       setMediaSession(doc.episode);
@@ -119,6 +124,7 @@ function close() {
   audio.load();
   state.episodeId = null;
   state.segments = [];
+  state.doc = null;
   el.root.hidden = true;
   document.body.classList.remove('has-player');
   announce();
@@ -146,12 +152,25 @@ function tick() {
     // More than a breath after the last words: music or silence, so no stale caption.
     el.caption.textContent = segment && time <= segment.end + 2 ? segment.text : '';
   }
+  paintNow(time);
   if (!state.seeking) paintTime(time, audio.duration);
   announce();
 }
 
+/** Who is speaking and what else is heard this second, beside the title. */
+function paintNow(time) {
+  const parts = spokenNow(state.doc, time);
+  const heard = parts.map((part) => part.text).join(' · ');
+  if (heard === state.heard) return;
+  state.heard = heard;
+  const slots = state.doc && state.doc.context ? voiceSlots(state.doc.context.speakers) : new Map();
+  fill(el.now, parts.map((part) => h('span', { class: `now-${part.kind}` },
+    part.kind === 'voice' ? voiceMark(slots.get(part.speaker)) : icon({ music: 'music', sound: 'sound', line: 'phone', section: 'megaphone' }[part.kind]),
+    h('span', { class: 'now-text' }, part.text))));
+}
+
 function paintTime(time, duration) {
-  const total = Number.isFinite(duration) ? duration : (state.episode && state.episode.duration_sec) || 0;
+  const total = Number.isFinite(duration) ? duration : state.doc?.context?.duration || state.episode?.duration_sec || 0;
   el.seek.max = String(Math.max(1, Math.floor(total)));
   el.seek.value = String(Math.floor(time));
   el.seek.setAttribute('aria-valuetext', `${fmtTime(time)} of ${fmtTime(total)}`);
@@ -174,7 +193,7 @@ function setMediaSession(episode) {
 
 /** Wire the player bar that index.html holds. Called once at start-up. */
 export function initPlayer() {
-  for (const id of ['root', 'toggle', 'back', 'forward', 'title', 'caption', 'seek', 'time', 'duration', 'speed', 'save', 'close']) {
+  for (const id of ['root', 'toggle', 'back', 'forward', 'title', 'now', 'caption', 'seek', 'time', 'duration', 'speed', 'save', 'close']) {
     el[id] = document.getElementById(id === 'root' ? 'player' : `player-${id}`);
   }
   el.close.append(icon('close'));

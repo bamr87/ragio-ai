@@ -56,6 +56,10 @@ const ICONS = {
   quote: 'M5 17v-5a5 5 0 0 1 5-5M14 17v-5a5 5 0 0 1 5-5M5 12h4v5H5zM14 12h4v5h-4z',
   ear: 'M7 10a5 5 0 0 1 10 0c0 3-3 3.5-3 6.5a2.5 2.5 0 0 1-5 0M10 10a2 2 0 0 1 4 0',
   bookmark: 'M7 4h10v16l-5-3.5L7 20z',
+  music: 'M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zm0 0V5l11-2v13m0 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  sound: 'M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4',
+  phone: 'M6 3h3l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v3a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z',
+  megaphone: 'M4 10v4h3l9 4V6l-9 4zM19.5 9.5a4 4 0 0 1 0 5M8 14l1 5h2',
 };
 
 export function icon(name, { filled = false } = {}) {

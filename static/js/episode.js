@@ -8,15 +8,21 @@
 // Where Whisper's word timings are known, it goes down to the word: the word being spoken is lit
 // (with the CSS Custom Highlight API, so the transcript's DOM is never rewritten for it), a click
 // plays from the word under the pointer, and a quotation is timed from its first word to its last.
+//
+// Where `ragio context` has listened to the episode, each paragraph names its speaker, the words
+// spoken over music are underlined, sounds are noted where they start, and the score (score.js)
+// lays the whole hour out above the text.
 
 import {
-  citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, safeUrl, segmentAt, wordAt, wordFrom, wordTo,
+  citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, safeUrl, segmentAt, spanText, spansIn, speakerOf,
+  voiceEvidence, voiceName, voiceSlots, wordAt, wordFrom, wordTo,
 } from './core.js';
 import { momentUrl } from './components.js';
 import { openListen } from './listen.js';
 import { save } from './notebook.js';
 import { cueMoment, getTranscript, playMoment, playerState } from './player.js';
-import { capabilities, copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint } from './ui.js';
+import { score, voiceMark } from './score.js';
+import { capabilities, copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint, store } from './ui.js';
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ']);
 const WORD_HIGHLIGHT = 'ragio-word';
@@ -130,23 +136,23 @@ export function render(main, { id, params, ready, restoring }) {
         tools.selection.append(h('button', { class: 'button', type: 'button', onclick: listenClosely }, icon('ear'), 'Ask about the sound'));
       }
     });
+    spans = [];
+    const transcript = h('article', { class: `transcript${doc.context ? ' has-context' : ''}`, 'aria-label': 'Transcript' }, transcriptBody());
+    const layers = doc.context ? [layerToggle(transcript, 'voices', 'Voices', 'Name who is speaking'),
+      layerToggle(transcript, 'sound', 'Sound', 'Show the music and sounds behind the words')] : [];
     const bar = h('div', { class: 'transcript-tools' },
       h('label', { class: 'sr-only', for: 'find-input' }, 'Find in this transcript'),
       h('div', { class: 'find' }, icon('search'), tools.find, tools.count, tools.prev, tools.next),
-      tools.follow, tools.selection);
-
-    spans = [];
-    const transcript = h('article', { class: 'transcript', 'aria-label': 'Transcript' }, doc.paragraphs.map((para) =>
-      h('section', { class: 'para' },
-        h('button', { class: 'para-time', type: 'button', disabled: !ep.has_audio,
-          'aria-label': `Play from ${para.start_hms}`,
-          onclick: () => listen(para.start) }, para.start_hms),
-        h('p', {}, para.segments.map((segment, i) => {
-          const span = h('span', { class: 'seg' }, segment.text);
-          span.dataset.i = String(spans.length);
-          spans.push(span);
-          return [i ? ' ' : null, span];
-        })))));
+      layers, tools.follow, tools.selection);
+    if (doc.context) {
+      tools.score = score(doc, {
+        go: (seconds) => (ep.has_audio ? listen(seconds) : bring(spans[Math.max(0, segmentAt(segments, seconds))])),
+        solo: (speaker) => {
+          transcript.classList.toggle('is-solo', speaker !== null);
+          for (const el of transcript.querySelectorAll('.para')) el.classList.toggle('is-picked', el.dataset.speaker === String(speaker));
+        },
+      });
+    }
     transcript.addEventListener('click', (event) => {
       const span = event.target.closest('.seg');
       if (!span || !ep.has_audio || !getSelection().isCollapsed) return;  // selecting text is not asking to play
@@ -156,10 +162,105 @@ export function render(main, { id, params, ready, restoring }) {
 
     fill(body, head, actions,
       ep.has_audio ? null : h('p', { class: 'callout' }, prose('The audio for this episode is not on disk, so it can be read but not played. Run `python -m ragio download`.')),
-      about, bar, transcript,
-      h('p', { class: 'meta provenance' }, 'Transcribed locally with Whisper. Timestamps are from the audio file on this machine; names and rare words may be misheard.'));
+      about, tools.score?.el, doc.context ? voiceList() : null, bar, transcript,
+      h('p', { class: 'meta provenance' }, 'Transcribed locally with Whisper. Timestamps are from the audio file on this machine; names and rare words may be misheard.',
+        doc.context ? ' Speakers, music and sounds were detected by local models: a change of voice can be a word off, one person can appear as two voices, and quiet sounds are missed.'
+          : prose(` To see who is speaking and what is heard behind the words, run \`python -m ragio context --episode ${id}\`.`)));
     arrive(params, !restoring);
     onTick({ detail: playerState() });  // already loaded in the player, perhaps paused: mark its line now
+  }
+
+  // --- who is speaking, and what is behind the words --------------------------------------------------
+
+  /** The paragraphs, with the wordless stretches between them. */
+  function transcriptBody() {
+    const { has_audio: playable } = doc.episode;
+    const context = doc.context;
+    const slots = context ? voiceSlots(context.speakers) : new Map();
+    const layer = (name) => (context ? context.spans.filter((span) => span.layer === name) : []);
+    const music = layer('music'), sounds = layer('sound'), line = layer('line'), sections = layer('section');
+    const cues = context ? [...context.cues] : [];
+    const noted = new Set();   // a span is noted once, where it starts
+    const rows = [];
+    let last = '';
+    let part = null;
+
+    const cueRow = (cue) => h('p', { class: 'cue' },
+      h('button', { class: 'para-time', type: 'button', disabled: !playable, 'aria-label': `Play from ${fmtTime(cue.start)}`,
+        onclick: () => listen(cue.start) }, fmtTime(cue.start)),
+      h('span', { class: 'cue-label' }, icon('music'), `${cue.label}, ${Math.round(cue.end - cue.start)} seconds without words`));
+
+    doc.paragraphs.forEach((para, at) => {
+      while (cues.length && cues[0].start < para.start) rows.push(cueRow(cues.shift()));
+      const next = doc.paragraphs[at + 1];
+      const until = next ? next.start : para.end + 1;
+      const section = spansIn(sections, para.start, para.end, (para.end - para.start) / 2)[0] || null;
+      if (section !== part) {
+        part = section;
+        last = '';
+        if (section) rows.push(h('p', { class: 'part-head meta' }, icon('megaphone'), `${section.label} · ${fmtTime(section.start)}–${fmtTime(section.end)}`));
+      }
+      const speaker = speakerOf(context, para.speaker);
+      const phone = spansIn(line, para.start, para.end, (para.end - para.start) / 2).length > 0;
+      const heading = context ? `${speaker ? speaker.idx : ''}:${phone}` : '';
+      const voice = context && heading !== last ? h('h3', { class: 'para-voice' },
+        voiceMark(speaker && slots.get(speaker.idx)),
+        h('span', { title: speaker ? voiceEvidence(speaker) : '' }, speaker ? voiceName(speaker) : 'Unknown voice'),
+        phone ? h('span', { class: 'para-line meta' }, icon('phone'), 'phone-quality audio') : null) : null;
+      last = heading;
+      const beds = music.filter((span) => !noted.has(span) && span.start < until && span.end > para.start);
+      beds.forEach((span) => noted.add(span));
+
+      rows.push(h('section', { class: `para voice-${(speaker && slots.get(speaker.idx)) || 'other'}${section ? ' in-part' : ''}`,
+        dataset: context ? { speaker: String(para.speaker) } : {} },
+      h('button', { class: 'para-time', type: 'button', disabled: !playable,
+        'aria-label': `Play from ${para.start_hms}`,
+        onclick: () => listen(para.start) }, para.start_hms),
+      h('div', { class: 'para-text' }, voice, h('p', {}, para.segments.map((segment, i) => {
+        const over = spansIn(music, segment.start, segment.end, (segment.end - segment.start) / 2).length > 0;
+        const span = h('span', { class: `seg${over ? ' over-music' : ''}` }, segment.text);
+        span.dataset.i = String(spans.length);
+        spans.push(span);
+        const heard = sounds.filter((sound) => !noted.has(sound) && sound.start < segment.end && sound.end > para.start);
+        heard.forEach((sound) => noted.add(sound));
+        return [i ? ' ' : null, heard.map((sound) => h('span', { class: 'sound-chip' }, `[${sound.label}] `)), span];
+      }))),
+      context ? h('aside', { class: 'para-heard' }, beds.map((span) => h('button', { class: 'heard-note', type: 'button', disabled: !playable,
+        title: 'Hear this music', onclick: () => listen(span.start) },
+      icon('music'), h('span', {}, spanText(span), h('span', { class: 'heard-time' }, ` ${fmtTime(span.start)}–${fmtTime(span.end)}`))))) : null));
+    });
+    rows.push(...cues.map(cueRow));
+    return rows;
+  }
+
+  /** Who the voices are and how each got its name: the score's voice lanes as a list. */
+  function voiceList() {
+    const { speakers } = doc.context;
+    const slots = voiceSlots(speakers);
+    const main = speakers.filter((speaker) => !speaker.minor).sort((a, b) => b.seconds - a.seconds);
+    const minor = speakers.length - main.length;
+    return h('details', { class: 'about voices' },
+      h('summary', {}, `Who is speaking: ${main.length} ${main.length === 1 ? 'voice' : 'voices'}, ${main.filter((speaker) => speaker.name).length} named`),
+      h('ul', {}, main.map((speaker) => h('li', {},
+        voiceMark(slots.get(speaker.idx)),
+        h('strong', {}, voiceName(speaker)),
+        h('span', { class: 'meta' }, fmtTime(speaker.seconds)),
+        h('span', { class: 'meta' }, voiceEvidence(speaker), speaker.evidence_start !== null && doc.episode.has_audio
+          ? [' ', h('button', { class: 'text-button', type: 'button', onclick: () => listen(speaker.evidence_start) }, 'Hear it')] : null)))),
+      minor ? h('p', { class: 'meta' }, `And ${minor} more heard for under four seconds each.`) : null,
+      h('p', { class: 'meta' }, 'To name or correct a voice, run ', h('code', {}, `python -m ragio speakers ${id} --name 3="Full Name"`), ' with its number from ', h('code', {}, `python -m ragio speakers ${id}`), '.'));
+  }
+
+  /** A switch for one layer of the transcript, remembered between episodes. */
+  function layerToggle(transcript, name, label, title) {
+    const button = h('button', { class: 'toggle', type: 'button', title, onclick: () => set(button.getAttribute('aria-pressed') !== 'true') }, label);
+    const set = (on) => {
+      button.setAttribute('aria-pressed', String(on));
+      transcript.classList.toggle(`hide-${name}`, !on);
+      store.set(`layer.${name}`, on);
+    };
+    set(store.get(`layer.${name}`, true));
+    return button;
   }
 
   function listen(start) {
@@ -290,7 +391,8 @@ export function render(main, { id, params, ready, restoring }) {
 
   function onTick(event) {
     if (wordHighlight && !raf) raf = requestAnimationFrame(frame);
-    const { episodeId, index, playing } = event.detail;
+    const { episodeId, index, playing, time } = event.detail;
+    tools.score?.at(episodeId === id ? time : null);
     const now = episodeId === id ? index : -1;
     if (now === speaking || !spans.length) return;
     if (speaking >= 0) spans[speaking].classList.remove('is-speaking');

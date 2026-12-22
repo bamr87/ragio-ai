@@ -166,6 +166,7 @@ export function render(main, { params, ready }) {
       h('ol', { class: 'hits' }, ep.hits.map((hit) => h('li', { class: 'hit' },
         playButton({ ...hit, end_hms: '', episode_id: ep.episode_id, title: ep.title }),
         h('a', { class: 'hit-text', href: momentHash(ep.episode_id, hit.start, term) },
+          hit.speaker ? h('span', { class: 'meta hit-speaker' }, hit.speaker) : null,
           marked(highlightParts(hit.snippet, hit.highlights))),
         h('button', { class: 'icon-button hit-save', type: 'button',
           'aria-label': `Save ${ep.title} at ${hit.start_hms} to your notebook`, title: 'Save to your notebook',
