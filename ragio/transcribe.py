@@ -123,6 +123,11 @@ def _transcribe_mlx(path: Path) -> dict:
 WHISPERCPP_PROMPT = "Hello, and welcome to Radiolab."
 WHISPERCPP_CONTEXT = 10
 
+# Voice detection as faster-whisper's own defaults (its VadOptions): no shortest speech, a cut only at
+# 2 s of silence, 400 ms of padding. whisper.cpp's defaults (250 ms, 100 ms, 30 ms) cut far tighter, and
+# on a full episode dropped four sentences from an accented speaker (ADR 0005).
+WHISPERCPP_VAD_ARGS = ("-vspd", "0", "-vsd", "2000", "-vp", "400")
+
 # whisper.cpp's alignment-head presets, for word times (`-dtw`), named as its ggml files are
 DTW_PRESETS = ("tiny", "tiny.en", "base", "base.en", "small", "small.en", "medium", "medium.en",
                "large.v1", "large.v2", "large.v3", "large.v3.turbo")
@@ -171,7 +176,7 @@ def _transcribe_whispercpp(path: Path) -> dict:
                "--prompt", WHISPERCPP_PROMPT, "--carry-initial-prompt", "-mc", str(WHISPERCPP_CONTEXT),
                "-ojf", "-of", str(out)]
         if vad is not None:
-            cmd += ["--vad", "-vm", str(vad)]
+            cmd += ["--vad", "-vm", str(vad), *WHISPERCPP_VAD_ARGS]
         proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         result = out.with_suffix(".json")
         if proc.returncode != 0 or not result.is_file():

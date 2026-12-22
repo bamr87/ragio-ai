@@ -171,7 +171,7 @@ One page, no build step, no dependency, nothing fetched from the network. `index
 | `faster-whisper` large-v3 int8 | 16-core desktop CPU, 4 threads | ~4.5× (measured 2026-12) | ~5 days |
 | `faster-whisper` medium.en int8 | CPU | ~1–2× | weeks |
 
-whisper.cpp's rows are with the settings ragio uses: word alignment (flash attention off), voice detection and a punctuated prompt carried into every window. Its word times are moved 0.32 s earlier to match faster-whisper's. A transcribe run checks before each episode that it is still waiting and that no other live run is on it, so a GPU run and a CPU run can share the queue. [ADR 0005](docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md) has the measurements.
+whisper.cpp's rows are with the settings ragio uses: word alignment (flash attention off), voice detection with faster-whisper's settings, and a punctuated prompt carried into every window. Its word times are moved 0.32 s earlier to match faster-whisper's. A transcribe run checks before each episode that it is still waiting and that no other live run is on it, so a GPU run and a CPU run can share the queue. [ADR 0005](docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md) has the measurements.
 
 Embedding ~700 episodes × ~35 windows ≈ 25k nodes with `nomic-embed-text` is under an hour on a Mac. Episode summaries with a 14B model: ~1–2 min each ⇒ ~15–20 h; run it after the segment index is already useful.
 

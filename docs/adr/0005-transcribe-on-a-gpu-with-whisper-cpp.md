@@ -27,11 +27,12 @@ Measured on that card, on minutes 10 to 20 of one episode that faster-whisper ha
 
 **large-v3-turbo is the default model for that backend.** It runs four times faster than large-v3 on the same card, for about one more word in a hundred that differs. The repo owner chose it. faster-whisper's default stays large-v3.
 
-**whisper.cpp is asked for what faster-whisper is asked for.** That means beam search of 5, Silero voice detection, and word timings. Three of whisper.cpp's behaviours shape the command:
+**whisper.cpp is asked for what faster-whisper is asked for.** That means beam search of 5, Silero voice detection, and word timings. Four of whisper.cpp's behaviours shape the command:
 
 - It drops word alignment (`-dtw`) without a word whenever flash attention is on, so ragio turns flash attention off (`-nfa`). That costs about 30% of the speed (12.8× to 9.1× with large-v3).
 - Without context from the window before, a tenth of the words came out with no punctuation or capitals. A context of zero (`-mc 0`) also drops any prompt. So ragio carries a short punctuated prompt into every window (`--carry-initial-prompt`), with a context exactly one token longer than the prompt. That leaves no room for text from the window before, which is what faster-whisper's `condition_on_previous_text=False` does.
 - With voice detection on, segment times and aligned token times come back on the audio's clock. Each token's own `offsets` do not: they stay on a clock with the silences cut out, 43 s late after ten minutes. Word times therefore come only from the alignment.
+- Its voice detection cuts far tighter by default than faster-whisper's. It cuts every silence over 100 ms, drops speech shorter than 250 ms and pads what it keeps by 30 ms. faster-whisper cuts only at 2 s of silence, keeps any speech and pads by 400 ms. On the whole of one 15-minute episode, whisper.cpp's defaults dropped four sentences from an accented speaker, 51 words. So ragio passes faster-whisper's settings (`-vspd 0 -vsd 2000 -vp 400`). With them all four came back, and 95.7% of faster-whisper's words were matched in order, against 93.2%; they also skipped one German question the defaults had transcribed. With one run each, on a card shared with another transcription, they ran at 38.5× against 42.3×: too few runs to call it a difference.
 
 **Word times are moved 0.32 s earlier** (`RAGIO_WHISPERCPP_SHIFT`), the steady difference measured against faster-whisper's. That keeps old and new transcripts on one clock, and a clip that starts early beats one that clips the first word. A segment with any unaligned word gets no words at all, never guessed ones.
 
