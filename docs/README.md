@@ -25,4 +25,10 @@
 | [`docs/adr/`](adr/README.md) | Index and format of ragio-ai's Architecture Decision Records — the decisions that are hard to reverse. |
 | [`docs/amendments/`](amendments/README.md) | The append-only log of changes to [the constitution](constitution.md), one numbered record per amendment. |
 
+### `docs/plans/`
+
+| Document | What it covers |
+| --- | --- |
+| [`docs/plans/explore-the-archive.md`](plans/explore-the-archive.md) | A proposed plan to measure and enrich ragio's data (voices and names, episode summaries, passage vectors) and to let readers explore it in the web app as people, maps and timelines, phase by phase, each with a measured exit. |
+
 <!-- AUTO:docs-index:end -->
