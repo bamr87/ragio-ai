@@ -15,7 +15,7 @@ from pathlib import Path
 import feedparser
 import httpx
 
-from . import config, db
+from . import config, db, jobs
 
 
 def _episode_id(guid: str) -> str:
@@ -42,6 +42,13 @@ def _published(entry) -> str | None:
 
 
 def build_catalog(feed_url: str = config.FEED_URL) -> int:
+    with jobs.track("catalog") as job:
+        n_new, n_entries = _read_feed(feed_url)
+        job.note(f"{n_entries} entries in the feed, {n_new} rows upserted")
+    return n_new
+
+
+def _read_feed(feed_url: str) -> tuple[int, int]:
     feed = feedparser.parse(feed_url)
     if feed.bozo and not feed.entries:
         raise RuntimeError(f"Could not parse feed {feed_url}: {feed.bozo_exception}")
@@ -71,7 +78,7 @@ def build_catalog(feed_url: str = config.FEED_URL) -> int:
             )
             n_new += cur.rowcount
     print(f"catalog: {len(feed.entries)} entries in feed, {n_new} rows upserted")
-    return n_new
+    return n_new, len(feed.entries)
 
 
 def requeue_failed(conn: sqlite3.Connection) -> int:
@@ -94,9 +101,11 @@ def download_audio(limit: int | None = None, sleep: float = 1.0, retry_failed: b
     if limit:
         todo = todo[:limit]
     print(f"download: {len(todo)} episodes to fetch")
-    with httpx.Client(follow_redirects=True, timeout=60) as client:
+    with jobs.track("download", len(todo), {"limit": limit}) as job, \
+            httpx.Client(follow_redirects=True, timeout=60) as client:
         for ep in todo:
             dest = config.AUDIO_DIR / f"{ep['id']}.mp3"
+            job.item(ep["id"], ep["title"])
             try:
                 if not dest.exists() or dest.stat().st_size == 0:
                     tmp = dest.with_suffix(".part")
@@ -110,8 +119,10 @@ def download_audio(limit: int | None = None, sleep: float = 1.0, retry_failed: b
                     conn.execute("UPDATE episodes SET audio_path=? WHERE id=?", (str(dest), ep["id"]))
                     db.set_status(conn, ep["id"], "downloaded")
                 print(f"  ✓ {ep['published']}  {ep['title'][:70]}")
+                job.advance()
                 time.sleep(sleep)  # be polite to the CDN
             except Exception as exc:  # noqa: BLE001
                 with db.tx() as conn:
                     db.set_status(conn, ep["id"], "failed", f"download: {exc}")
                 print(f"  ✗ {ep['title'][:70]}: {exc}")
+                job.advance(ok=False, message=f"{ep['title'][:70]}: {exc}")

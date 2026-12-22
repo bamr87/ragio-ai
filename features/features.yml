@@ -55,6 +55,7 @@ features:
     link: ragio/rag.py
     docs: DESIGN.md
     prd: [FR7, FR8, NFR4, NFR6]
+    tests: [tests/test_rag_prompt.py, tests/test_rag_merge.py, tests/test_outages.py]
     tags: [rag, ollama]
   - id: RAGIO-006
     title: Audio clips
@@ -68,13 +69,14 @@ features:
     tags: [audio]
   - id: RAGIO-007
     title: Deep listen
-    description: Ask an audio model (Qwen2-Audio) about tone, music or sound design in a short retrieved clip.
+    description: Ask an audio model (Qwen2-Audio) about tone, music or sound design in a short clip, from POST /api/listen or from words selected in a transcript in the UI when GET /api/capabilities says a model is configured. Partial until it has run against a real audio model.
     implemented: true
     status: partial
     surface: api
     link: ragio/clips.py
     docs: README.md
     prd: [FR10]
+    tests: [tests/test_listen.py, tests/test_clip_errors.py]
     tags: [audio, optional]
   - id: RAGIO-008
     title: Retrieval evaluation
@@ -88,16 +90,20 @@ features:
     tags: [eval]
   - id: RAGIO-009
     title: Web app
-    description: FastAPI app and single-page UI to browse episodes and transcripts, ask questions with streamed answers, and play cited clips. A failed question shows its error and can be asked again.
+    description: FastAPI app and a single-page UI with five views. Ask streams an answer whose citations play their source; Search finds passages by exact words or by meaning; Episodes lists the catalog with pipeline progress; an episode page is its transcript; the Notebook keeps saved moments. One player follows you between views. Light and dark, keyboard shortcuts, and a header that says whether the vector stack is up. A failed question shows its error and can be asked again.
     implemented: true
     status: shipped
     surface: ui
     link: app.py
-    docs: DESIGN.md
-    prd: [FR12, FR7, FR9, FR10]
+    docs: README.md
+    prd: [FR12, FR7, FR8, FR9, FR10, FR13]
+    tests: [tests/test_ui.py, tests/ui/core.test.mjs, tests/test_outages.py]
+    verified:
+      date: 2026-12-18
+      by: agent
     tags: [fastapi, ui]
   - id: RAGIO-010
-    title: "index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.j"
+    title: "Full archive indexed at eval hit@5 ≥ 0.85"
     description: "Phase 1: index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.jsonl."
     implemented: false
     status: planned
@@ -106,7 +112,7 @@ features:
     prd: [FR14]
     tags: [roadmap, phase-1]
   - id: RAGIO-011
-    title: "route questions to candidate episodes via the summary collection befor"
+    title: "Episode routing via the summary collection"
     description: "Phase 2: route questions to candidate episodes via the summary collection before chunk retrieval."
     implemented: false
     status: planned
@@ -115,7 +121,7 @@ features:
     prd: [FR15]
     tags: [roadmap, phase-2]
   - id: RAGIO-012
-    title: "GPU deep-listen mode re-transcribing cited ranges with a larger Whispe"
+    title: "GPU deep listen with a larger Whisper model"
     description: "Phase 3: GPU deep-listen mode re-transcribing cited ranges with a larger Whisper model."
     implemented: false
     status: planned
@@ -124,7 +130,7 @@ features:
     prd: [FR16]
     tags: [roadmap, phase-3]
   - id: RAGIO-013
-    title: "creative modes and an episode/people/themes knowledge graph"
+    title: "Creative modes and an episode/people/themes knowledge graph"
     description: "Phase 4: creative modes and an episode/people/themes knowledge graph."
     implemented: false
     status: planned
@@ -133,14 +139,19 @@ features:
     prd: [FR17]
     tags: [roadmap, phase-4]
   - id: RAGIO-014
-    title: "speaker diarization attached to transcript segments"
-    description: "Phase 5: speaker diarization attached to transcript segments."
-    implemented: false
-    status: planned
-    surface: api
-    docs: DESIGN.md
+    title: "Speaker diarization on transcript segments"
+    description: "Every part of a transcript has a speaker: segments are cut where the voice changes, and voices are named from the episode's own words, by the reader, or by a local model's marked suggestion, with the evidence. `ragio context` and `ragio speakers`."
+    implemented: true
+    status: shipped
+    surface: cli
+    link: ragio/context.py
+    docs: docs/adr/0003-speaker-and-sound-context.md
     prd: [FR18]
-    tags: [roadmap, phase-5]
+    tests: [tests/test_context.py]
+    verified:
+      date: 2026-12-20
+      by: agent
+    tags: [transcripts, audio, phase-5]
   - id: RAGIO-015
     title: "Export pipeline metrics and traces over OTLP to bamr87/fleet-observe"
     description: "Export pipeline metrics and traces over OTLP to bamr87/fleet-observe."
@@ -162,9 +173,110 @@ features:
     tags: [fastapi, ops]
   - id: RAGIO-017
     title: "Missions in constitution §1"
-    description: "Three product missions under one direction statement, ratified through amendment 0002."
-    implemented: false
-    status: planned
+    description: "Three product missions under one direction statement, ratified through amendment 0002 (PR #17)."
+    implemented: true
+    status: shipped
     prd: ["§1.1"]
     surface: docs
     docs: "docs/constitution.md"
+  - id: RAGIO-018
+    title: "Timestamped citation export and deep links"
+    description: Take a cited moment out of the app as plain text, Markdown, BibTeX or JSON, built from the title, date, time range and episode page and never from transcript text. The UI copies a citation, a Markdown citation or a link that opens the transcript at that second; POST /api/ask takes `cite`, and `ragio ask --cite` prints the references.
+    implemented: true
+    status: shipped
+    surface: api
+    link: ragio/cite.py
+    docs: README.md
+    prd: [FR20]
+    tests: [tests/test_citations.py, tests/test_ui.py]
+    tags: [citations, ui, deep-dive]
+  - id: RAGIO-019
+    title: "Multiple podcast sources"
+    description: "Catalog, index and filter more than one podcast feed, with a source id on every episode and payload; Radiolab stays the default."
+    implemented: false
+    status: planned
+    surface: cli
+    docs: PRD.md
+    prd: [FR21]
+    tags: [sources, pipeline, deep-dive]
+  - id: RAGIO-020
+    title: Transcript reader and synced player
+    description: Read an episode as timestamped paragraphs while its own audio plays. The line being spoken is marked and followed, any line starts playback, a word can be found throughout, a selection is copied as a quotation with its citation, and ?t= opens the page at a second. The transcript is also served as plain text, WebVTT and SRT, and the audio answers Range requests. Where Whisper's word timings are cached, the word being spoken is lit, a click plays from that word, and quotations are timed by word.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/episode.js
+    docs: README.md
+    prd: [FR22, FR12]
+    tests: [tests/test_transcript.py, tests/test_ui.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-20
+      by: agent
+    tags: [ui, transcripts, audio]
+  - id: RAGIO-021
+    title: Exact-word transcript search
+    description: Find the passages where the words were said, with phrases, prefixes, OR and exclusions, grouped by episode, each hit starting at the segment that says it, plus passages per year. An SQLite FTS5 index kept in step by triggers, so it answers with Qdrant and Ollama off. GET /api/find, `ragio find` and the UI's Search view.
+    implemented: true
+    status: shipped
+    surface: api
+    link: ragio/textsearch.py
+    docs: docs/adr/0002-sqlite-fts5-for-exact-word-search.md
+    prd: [FR23, NFR1]
+    tests: [tests/test_find.py]
+    tags: [search, sqlite]
+  - id: RAGIO-022
+    title: Research notebook
+    description: Save moments from answers, search hits, transcript selections and the player, each with a note; reorder, play, open in the transcript; export as Markdown, BibTeX or JSON and import JSON. Kept in the browser's localStorage, sent nowhere.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/notebook.js
+    docs: README.md
+    prd: [FR24]
+    tests: [tests/ui/core.test.mjs, tests/test_ui.py]
+    verified:
+      date: 2026-12-20
+      by: agent
+    tags: [ui, citations, research]
+  - id: RAGIO-023
+    title: Sound and source context
+    description: What overlays the words at each second. Music and its instruments, 44 kinds of sound, phone-quality audio, sponsor messages and credits, shown with the speakers in the transcript, on an overview of the whole episode and in the player, and carried into the downloads, the embedded text, the prompt and the source cards. Optional per episode.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/score.js
+    docs: README.md
+    prd: [FR25, FR12]
+    tests: [tests/test_context.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-20
+      by: agent
+    tags: [ui, audio, transcripts]
+  - id: RAGIO-024
+    title: Pipeline view and runs
+    description: A Pipeline view that shows episodes per stage, what waits for each step, the transcription speed and an estimated finish, every run in progress wherever it was started (episodes done of total, the episode it is on, speed, time left, output) and the recent runs; and starts any step with its options, or stops one the page started. Every step records its runs in SQLite. The only endpoints that change anything, answered only for a page opened at localhost.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/pipeline.js
+    docs: docs/adr/0004-run-pipeline-steps-from-the-page.md
+    prd: [FR26, FR27, FR13, NFR2]
+    tests: [tests/test_pipeline.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-21
+      by: agent
+    tags: [ui, pipeline, operations]
+  - id: RAGIO-025
+    title: Transcription on a GPU with whisper.cpp
+    description: A third transcription backend, whispercpp, runs whisper.cpp's whisper-cli on any GPU it was built for (Vulkan for AMD and Intel cards with no ROCm, CUDA, Metal), with large-v3-turbo by default. It keeps word timings for the read-along, voice detection and punctuation, and moves word times onto faster-whisper's clock. On an RX 9070 XT it ran at 36 times real time, against 4.4 on the CPU. Each transcript records its model, and two transcribe runs share the queue without repeating an episode.
+    implemented: true
+    status: shipped
+    surface: cli
+    link: ragio/transcribe.py
+    docs: docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md
+    prd: [FR3, NFR1]
+    tests: [tests/test_transcribe.py]
+    verified:
+      date: 2026-12-21
+      by: agent
+    tags: [transcription, gpu, performance]

@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file. It is written by [release-please](https://github.com/googleapis/release-please) from the Conventional Commit PR titles, and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Do not edit it by hand.
 
+## [0.3.0](https://github.com/bamr87/ragio-ai/compare/v0.2.2...v0.3.0) (2026-12-20)
+
+
+### Features
+
+* ask about the sound of a selected passage (deep listen in the UI) ([eaa99cc](https://github.com/bamr87/ragio-ai/commit/eaa99cc719eda1866db7a17396c215220600bf69))
+* read along word by word where Whisper timed the words ([a806d38](https://github.com/bamr87/ragio-ai/commit/a806d383083b15d3ae83e2454c439544689a004d))
+* **ui:** a notebook of saved moments, with notes and exports ([3e9acd6](https://github.com/bamr87/ragio-ai/commit/3e9acd6dd7d54160613015276189080a32cb7a0f))
+
+
+### Bug Fixes
+
+* **rag:** keep the evidence a ranked prefix with contiguous labels ([d1b5cd4](https://github.com/bamr87/ragio-ai/commit/d1b5cd45d92a829f08c302c2fd83e0532a5a5f60))
+
+## [0.2.2](https://github.com/bamr87/ragio-ai/compare/v0.2.1...v0.2.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* transcribe under PyAV 19 and keep every cited clip playable ([040ef57](https://github.com/bamr87/ragio-ai/commit/040ef57d6c6696f00a521f4325941707cb3b86d6))
+* transcribe under PyAV 19 and keep every cited clip playable ([db73f92](https://github.com/bamr87/ragio-ai/commit/db73f92820b481e7b3748186732e53dc83520f0c))
+
 ## [0.2.1](https://github.com/bamr87/ragio-ai/compare/v0.2.0...v0.2.1) (2026-12-08)
 
 

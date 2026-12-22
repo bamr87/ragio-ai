@@ -12,23 +12,29 @@ Ragio-Lab turns the Radiolab archive into grounded, second-accurate context for 
 
 ## Stack & commands
 
-Python 3.11+, FastAPI, LlamaIndex, Qdrant (Docker), Ollama, faster-whisper / mlx-whisper, ffmpeg, SQLite.
+Python 3.11+, FastAPI, LlamaIndex, Qdrant (Docker), Ollama, faster-whisper / mlx-whisper / whisper.cpp (`whisper-cli`, built outside pip, for a GPU), ffmpeg, SQLite.
 
 ```bash
 # install
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env && set -a && source .env && set +a
+cp .env.example .env                      # read by ragio/config.py; a variable already set wins
 make up                                   # Qdrant on :6333
 ollama pull nomic-embed-text && ollama pull qwen2.5:14b
 
 # run
 make pipeline                             # 3 episodes end-to-end
 python -m ragio status
+python -m ragio find '"exact phrase"'     # exact-word search: SQLite only, no Qdrant or Ollama
+python -m ragio transcript <episode_id>   # one transcript as text (--format vtt|srt|json)
+python -m ragio context --limit 1         # speakers, music, sounds (fetches models on first use)
+python -m ragio speakers <episode_id>     # its voices; --name 3="Full Name" to correct one
+python -m ragio update                    # chunk, context, index in turn: make new transcripts searchable
 make serve                                # http://localhost:8000
 
 # test (a first offline suite; the UPS-QA-10 waiver stands — see Standard deviations)
 python -m pytest -q                       # tests/ (pip install pytest); offline: no Qdrant, Ollama or corpus (CI runs it)
+node --test tests/ui/core.test.mjs        # the UI's logic alone; pytest runs it too (tests/test_ui.py) when Node is installed
 python -m compileall -q ragio app.py
 python -m ragio eval                      # retrieval hit@1/3/5 (needs an indexed corpus)
 
@@ -44,12 +50,12 @@ python3 tools/docs_index.py --lint && python3 tools/docs_index.py --check
 | Path | What lives there |
 | --- | --- |
 | `app.py` | FastAPI app — every HTTP endpoint |
-| `ragio/` | The pipeline: `catalog`, `transcribe`, `chunk`, `index`, `rag`, `clips`, `evaluate`, `db`, `config`, CLI in `__main__.py` |
-| `static/` | The single-page UI |
+| `ragio/` | The pipeline: `catalog`, `transcribe`, `chunk`, `index`, `rag`, `clips`, `evaluate`, `db`, `config`, CLI in `__main__.py`. Beside it, the read side that needs only SQLite and must not import LlamaIndex: `textsearch` (FTS5), `jobs` (every run of a step, and starting and stopping them), `pipeline` (the Pipeline view's overview), `transcript`, `cite`, `context` (speakers and sound; `audioscan` holds its models, loaded by the stage only) |
+| `static/` | The single-page UI, no build step: `index.html` (shell), `app.css` (every colour is a token in its one `:root` block), `app.js` (router), `js/` (a module per view, `player.js`, and `core.js`: pure logic, no DOM). The notebook is the reader's only stored state, in `localStorage`; the only endpoints that change anything start and stop pipeline steps, for a page at localhost (ADR 0004). Build nodes with `h()` from `js/ui.js`, never from HTML strings; load nothing from the network |
 | `eval/` | Golden retrieval questions (`questions.jsonl`) |
-| `tests/` | Offline tests (`unittest` style, collected by `pytest`); patch `ragio.config` attributes per test, never the environment at import |
-| `data/` | **Gitignored.** Audio, transcripts, SQLite, clips — never commit |
-| `docs/` | Constitution, amendments, ADRs, and `docs/README.md`, the generated index of every document (never edit its `AUTO:docs-index` span by hand) |
+| `tests/` | Offline tests (`unittest` style, collected by `pytest`); patch `ragio.config` attributes per test, never the environment at import. `tests/corpus.py` seeds a small invented corpus; `tests/ui/` holds the UI's `node --test` suite |
+| `data/` | **Gitignored.** Audio, transcripts, SQLite, clips, context scans, model weights — never commit |
+| `docs/` | Constitution, amendments, ADRs, `docs/assets/ui/` (screenshots of the UI on an invented corpus), and `docs/README.md`, the generated index of every document (never edit its `AUTO:docs-index` span by hand) |
 | `features/` | The feature catalog (`features/v1`) |
 | `tools/` | Fleet tools vendored byte-identical from the hub, such as `docs_index.py`; change them upstream in bamr87/bamr87 first, then re-vendor |
 
@@ -72,4 +78,4 @@ Continuous evolution: the hub's weekly repo-evolution loop and backlog fan-out o
 
 ## Standard deviations
 
-- UPS-QA-10 waived until 2027-03-01: `tests/` is a first offline suite, run in CI: the HTTP probes, clip errors and dependency outages, transcription's ffmpeg decoding and failed-episode retry (with a stub ffmpeg and a fake faster-whisper), and how retrieval merges hits into passages (with a fake retriever). Catalog, chunk, index and answering have no tests yet: index and answering depend on Ollama and Qdrant, while catalog and chunk need neither and can be tested offline. Issue #3 tracks offline chunking and retrieval tests.
+- UPS-QA-10 waived until 2027-03-01: `tests/` is a first offline suite, run in CI: the HTTP probes, pipeline runs and the endpoints that start and stop them (with a fake child, and one real `chunk`), clip errors and dependency outages, transcription's ffmpeg decoding, failed-episode retry, the queue two runs share, and the whisper.cpp backend's command and word times (with a stub ffmpeg, a stub whisper-cli and a fake faster-whisper), how retrieval merges hits into passages (with a fake retriever) and how the prompt keeps its evidence budget, exact-word search and its index, transcripts with word timings and audio serving, citations, speakers and sound (from a hand-written scan, no model), deep listen's capability and outage answers (with the audio model stubbed), and the UI's logic and static rules, including that every script parses as a module (the UI's behaviour in a browser is checked by hand, not in CI). Catalog, chunk, index and answering have no tests of their own yet: index and answering depend on Ollama and Qdrant, while catalog and chunk need neither and can be tested offline. Issue #3 tracks offline chunking and retrieval tests.

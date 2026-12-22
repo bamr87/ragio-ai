@@ -6,24 +6,28 @@ A fully local AI engine whose knowledge base is **every Radiolab episode** — a
 
 ```
 RSS feed ──► catalog (SQLite) ──► download MP3 ──► Whisper (local) ──► windows ──► Qdrant (LlamaIndex)
-                                                                                        │
-              browser ◄── FastAPI ◄── Ollama LLM ◄── hybrid retrieval + neighbor expansion
-                            │
-                            └── ffmpeg clip ──► (optional) Qwen2-Audio "deep listen"
+                                                                          │              │
+                                                                 SQLite FTS5 index       │
+                                                                          │              │
+ browser ◄── FastAPI ◄── transcripts + audio · exact-word search ◄────────┘              │
+                │    ◄── Ollama LLM ◄── hybrid retrieval + neighbor expansion ◄──────────┘
+                └── ffmpeg clip ──► (optional) Qwen2-Audio "deep listen"
 ```
+
+![The Ask view: a streamed answer whose citations play their source, with the player and its live caption at the bottom](docs/assets/ui/ask--desktop.png)
 
 ## Stack
 
 | Layer | Choice | Why |
 |---|---|---|
-| Audio ingestion | **Whisper** via `faster-whisper` (Linux/NVIDIA/CPU) or `mlx-whisper` (Apple Silicon) | word-level timestamps, VAD to skip music beds, fully offline |
-| Catalog / docstore | **SQLite** | pipeline state per episode; full text of every segment + window; parent/neighbor lookups |
+| Audio ingestion | **Whisper** via `faster-whisper` (Linux/NVIDIA/CPU), `mlx-whisper` (Apple Silicon) or whisper.cpp's `whisper-cli` (any GPU through Vulkan, CUDA or Metal) | word-level timestamps, VAD to skip music beds, fully offline |
+| Catalog / docstore | **SQLite** | pipeline state per episode; full text of every segment + window; parent/neighbor lookups; an FTS5 index for exact-word search |
 | Vectors | **Qdrant** (Docker, local) | hybrid dense + BM25 in one collection, payload filters, survives restarts |
 | RAG framework | **LlamaIndex** | Qdrant + Ollama integrations, retriever abstraction, evaluators |
 | Embeddings | `nomic-embed-text` via **Ollama** | one runtime for embeddings and generation |
 | Brain | `qwen2.5:14b` (or `llama3.1:8b`) via **Ollama** | text answers with citations |
 | Deep listen (optional) | **Qwen2-Audio-7B-Instruct** on the retrieved clip | questions about tone, music, sound design |
-| App | **FastAPI**, single `app.py` + one static HTML page | JSON + SSE streaming, clip serving |
+| App | **FastAPI**, single `app.py` + one static page (`static/`: HTML, one stylesheet, ES modules, no build step) | JSON + SSE streaming, transcripts, seekable audio, clip serving |
 
 ## Quick start
 
@@ -32,7 +36,8 @@ RSS feed ──► catalog (SQLite) ──► download MP3 ──► Whisper (lo
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 #   Apple Silicon: pip install mlx-whisper  and set RAGIO_WHISPER_BACKEND=mlx
-cp .env.example .env    # edit, then: set -a; source .env; set +a
+#   a GPU, AMD included: see "Transcribing on a GPU" below, then RAGIO_WHISPER_BACKEND=whispercpp
+cp .env.example .env    # edit; read by every command, and a variable already set wins
 
 make up                 # Qdrant on :6333 (dashboard at http://localhost:6333/dashboard)
 ollama pull nomic-embed-text && ollama pull qwen2.5:14b
@@ -40,10 +45,12 @@ ollama pull nomic-embed-text && ollama pull qwen2.5:14b
 # 1. first taste: 3 episodes end-to-end
 make pipeline
 python -m ragio ask "What does Radiolab say about the placebo effect?"
+python -m ragio find '"placebo effect"'   # exact words: needs neither Qdrant nor Ollama
 
 # 2. the whole archive (resumable — rerun any stage any time)
 python -m ragio download
 python -m ragio transcribe        # the long one: see "Compute plan" below
+python -m ragio context           # optional: who is speaking, music and sounds (see "Speakers and sound")
 python -m ragio chunk
 python -m ragio index
 python -m ragio index --summaries # optional parent index (needs the LLM)
@@ -52,7 +59,75 @@ python -m ragio index --summaries # optional parent index (needs the LLM)
 make serve                        # http://localhost:8000
 ```
 
-`python -m ragio status` shows how many episodes are at each stage.
+`python -m ragio status` shows how many episodes are at each stage, and the runs in progress. The **Pipeline** view in the web UI shows the same, with speed and a finish time, and starts steps for you.
+
+## The web UI
+
+`make serve` and open <http://localhost:8000>. One page, six views, and one player that follows you between them:
+
+| View | What it does |
+| --- | --- |
+| **Ask** | Streams an answer written only from retrieved passages. Each citation is a button that plays its source; each source can be played, read in its transcript, or copied as a citation. The answer stays while you visit a transcript. |
+| **Search** | *Exact words* finds every passage where the words were said, as you type, with passages per year as a timeline that filters. *By meaning* finds passages about them. Every hit starts at the second it was said. |
+| **Episodes** | The catalog and how far the pipeline has taken each episode, filtered by title or stage. A failed episode shows its error. |
+| **An episode** | Its transcript, read while its own audio plays: the line being spoken is marked and kept in view, and where Whisper timed the words, the word too; a click plays from the word under it. Select words to copy them as a timed quotation, save them, or, with an audio model configured, ask about the sound. Download the transcript as text, WebVTT or SRT. |
+| **Notebook** | Moments saved from answers, hits, selections or the player (`s`), each with your note. Reorder, play, export as Markdown, BibTeX or JSON, import JSON. Kept in this browser only. |
+| **Pipeline** | Where the archive stands: episodes per stage, the transcription speed and when it will be done, every run in progress (from a terminal, a timer or this page) with the episode it is on and the time left, the recent runs, and the settings. Start any step with its options, see the command it runs, and stop a step started here. |
+
+![An episode page: the transcript follows the audio, and a found phrase is marked](docs/assets/ui/transcript--desktop.png)
+
+Every moment has a link: `/#/episode/<id>?t=754` opens that transcript at 12:34, cued. The header shows **Ready**, or **Words only** when Qdrant is down. `?` lists the keyboard shortcuts. The page loads nothing from the network. The screenshots show an invented corpus, not Radiolab's.
+
+## Search: by words or by meaning
+
+*By meaning* (`python -m ragio search`, `GET /api/search`) is hybrid retrieval in Qdrant with the query embedded by Ollama, so it needs both running. *Exact words* (`python -m ragio find`, `GET /api/find`) is an FTS5 index in the SQLite file and needs nothing else:
+
+| Query | Finds passages with |
+| --- | --- |
+| `placebo effect` | both words, anywhere in the same passage (a retrieval window, about 220 words) |
+| `"placebo effect"` | the exact phrase, even where Whisper split it across two segments |
+| `placeb*` | any word starting with `placeb` |
+| `crispr OR cas9` | either word |
+| `memory -sleep` | `memory`, but not `sleep` |
+
+Words match by stem and without accents (`placebos` finds "placebo"). Hits are grouped by episode and start at the segment that says them. `--sort relevance|mentions|newest|oldest`, `--from YEAR`, `--to YEAR`, `--episode ID` and `--json` shape the output; the API takes the same. Put `--` before a query that starts with `-`.
+
+Triggers keep the index in step with the windows, and a database chunked before the index existed is indexed when it is first opened ([ADR 0002](docs/adr/0002-sqlite-fts5-for-exact-word-search.md)). After a manual `VACUUM`, run `python -m ragio find --rebuild`.
+
+## Speakers and sound
+
+`python -m ragio context` listens to each transcribed episode once, on the CPU, and adds what the words leave out. It is optional, changes no pipeline status, and can run at any time after `transcribe`; run `python -m ragio index` afterwards to put it into search by meaning.
+
+| Layer | What it holds |
+| --- | --- |
+| Speakers | Every turn has a voice: a name, or "Voice 3" until something names it |
+| Music | Where a bed runs, and its instruments when they are clear |
+| Sounds | 44 kinds, such as laughter, applause, rain, birdsong, sirens and footsteps |
+| Phone quality | Audio with nothing above 3.5 kHz: a call, a voicemail, or an effect that imitates one |
+| Sections | Sponsor messages and closing credits |
+
+On an episode page this is an overview of the hour with a lane per voice and layer (point to read a moment, click to go there), a name on every change of speaker, a dotted line under words spoken over music, notes where sounds start, and the wordless stretches. The player says who and what is heard as it plays. Answers name the speaker, source cards list voices and sounds, and the text, WebVTT and SRT downloads carry both.
+
+```bash
+python -m ragio context --limit 5                         # ~4–5 min per hour of audio on 4 threads (RAGIO_CONTEXT_THREADS)
+python -m ragio context --suggest-names                   # also ask the local LLM who unnamed voices are, now or later (needs Ollama)
+python -m ragio speakers <episode_id>                     # the voices, their numbers, and why each has its name
+python -m ragio speakers <episode_id> --name 18="Robert Sapolsky"   # name or correct one; --name 18= clears it
+```
+
+**These are estimates.** A voice is named only by words in the episode ("I'm Colby Hall"), by you, or by a suggestion, which keeps a question mark until you confirm it. One person can appear as two voices: give both the same name and they read as one. Voices are never matched across episodes and no voiceprint is kept. The first run fetches three models (about 150 MB, pinned by checksum) into `data/models/`. Why these models: [ADR 0003](docs/adr/0003-speaker-and-sound-context.md).
+
+## Transcripts and citations
+
+```bash
+python -m ragio transcript <episode_id>                 # plain text, [mm:ss] before each paragraph
+python -m ragio transcript <episode_id> --format vtt    # or srt, or json
+python -m ragio ask "…" --cite bibtex                   # the sources as references: text | md | bibtex | json
+```
+
+`GET /api/episodes/{id}/transcript` returns the transcript as paragraphs of timestamped segments (`&words=true` adds Whisper's word timings), or as a file with `?format=txt|vtt|srt`. `GET /api/episodes/{id}/audio` serves the downloaded episode and answers Range requests, so a player seeks to a second without fetching the hour before it. It is the file the timestamps were measured on; feeds stitch different ads into each download.
+
+`POST /api/ask` with `"cite": "text" | "md" | "bibtex" | "json"` adds `references`, built from `sources`; without `cite` the response is unchanged. A citation names the show, the episode, its date, the time range and the episode page (`Radiolab, "Placebo" (2007-05-18), 12:34–14:02, https://…`) and never carries transcript text. The UI's Copy citation and Copy Markdown write the same strings; Copy link gives the deep link.
 
 ## Endpoints
 
@@ -64,9 +139,22 @@ make serve                        # http://localhost:8000
 | `GET /readyz` | Readiness: `200 {"status":"ok","checks":{"db":"ok","qdrant":"ok"}}` when SQLite answers `SELECT 1` and Qdrant answers within 1 s; otherwise `503` with `"status":"degraded"` and the failing check's error in place of `"ok"`. Ollama is not checked. |
 | `GET /version` | `{"name":"ragio-lab","version":"<release-please version>","commit":"$GIT_SHA","built_at":"$BUILT_AT"}`; `commit` and `built_at` are `null` when the variable is unset. |
 
+### Running steps from the page
+
+The Pipeline view starts a step by running the same command you would type, `python -m ragio <step> [options]`, as a child of the server in a session of its own, so it keeps going if the server restarts. Its output is kept in `data/jobs/`. Every step, wherever it was started, records its run in SQLite as it goes, which is how the page shows runs started in a terminal or by a timer; it can stop only the runs it started. One run of a step at a time, and `index` and `context` wait for each other. These two endpoints are the only ones that change anything, and they answer only a page opened at `localhost` or `127.0.0.1`; set `RAGIO_JOBS=0` to turn them off ([ADR 0004](docs/adr/0004-run-pipeline-steps-from-the-page.md)).
+
+| Route | Does |
+| --- | --- |
+| `GET /api/pipeline` | Episodes per stage, what waits for each step, speed and finish time, runs in progress and recent, settings. Reads SQLite only. |
+| `POST /api/jobs` | `{"stage": "transcribe", "options": {"limit": 5}}` → `202` and the run, `starting`; `422` for an unknown step or option, `409` when a run in progress is in the way, `403` unless it comes from the page at localhost. |
+| `POST /api/jobs/{id}/stop` | Stops a step the page started: SIGTERM, then a kill after 15 s. `409` for a run started elsewhere: stop it there. |
+| `GET /api/jobs/{id}/log` | The last lines of a step's output. |
+
+`python -m ragio update` runs `chunk`, `context` and `index` in turn: what makes new transcripts searchable, and what to put on a timer while a long transcription runs.
+
 ### When Qdrant or Ollama is down
 
-`/api/search` and `/api/ask` answer `503` with a JSON `detail` naming the dependency error, for example `{"detail":"a dependency is unavailable: ResponseHandlingException: [Errno 111] Connection refused"}`. Only dependency failures (refused or timed-out connections, a 5xx from Qdrant, an error from Ollama) are a 503: a request that fails validation is still a `422`, and any other error is still a `500`. That includes a 4xx from Qdrant, such as a 404 because nothing has been indexed yet: run `make pipeline`. `/api/ask/stream` has already sent `200` and its headers when retrieval starts, so a failure there, before or during the answer, arrives in the stream as `{"type":"error","message":"…"}` followed by `{"type":"done"}`. The UI shows either kind of error in the answer box and re-enables Ask. `GET /readyz` says which dependency is down.
+`/api/find`, transcripts and audio need neither and keep answering. `/api/search` and `/api/ask` answer `503` with a JSON `detail` naming the dependency error, for example `{"detail":"a dependency is unavailable: ResponseHandlingException: [Errno 111] Connection refused"}`. Only dependency failures (refused or timed-out connections, a 5xx from Qdrant, an error from Ollama) are a 503: a request that fails validation is still a `422`, and any other error is still a `500`. That includes a 4xx from Qdrant, such as a 404 because nothing has been indexed yet: run `make pipeline`. `/api/ask/stream` has already sent `200` and its headers when retrieval starts, so a failure there, before or during the answer, arrives in the stream as `{"type":"error","message":"…"}` followed by `{"type":"done"}`. The UI shows either kind of error in the answer box and re-enables Ask. `GET /readyz` says which dependency is down.
 
 ## Data model: parent → child
 
@@ -74,9 +162,10 @@ make serve                        # http://localhost:8000
 episode (id, title, published, description, audio_url, page_url, summary, status)
   └── window[idx]  (start, end, text)       ← what gets embedded; ~220 words / ≤120 s, 1-segment overlap
         └── segment[idx] (start, end, text) ← raw Whisper segments; exact word timing lives in the JSON
+  └── speakers, utterances, context_spans   ← from `ragio context`: segments cut by voice, and what overlays them
 ```
 
-Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts instead of duplicating. Every Qdrant payload carries `episode_id, idx, title, published, start, end, page_url` — enough to jump straight to the moment in the audio without touching SQLite. SQLite is consulted only to expand a hit with its neighboring windows (parent context) before generation.
+Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts instead of duplicating. Every Qdrant payload carries `episode_id, idx, title, published, start, end, page_url`, and `speakers, sounds, section` where known — enough to jump straight to the moment in the audio without touching SQLite. SQLite is consulted only to expand a hit with its neighboring windows (parent context) before generation.
 
 ## Query flow (`ragio/rag.py`)
 
@@ -88,7 +177,7 @@ Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts 
 
 ## Troubleshooting clips
 
-The UI plays every source from `/api/clip`, and `/api/listen` cuts the same kind of clip for the audio model. When a cut can't be served, both say why:
+The UI plays the episode's own audio, which needs no ffmpeg. `/api/clip` cuts a cited range into a standalone MP3 (each source and hit carries its `clip_url`), and `/api/listen` cuts one for the audio model. When a cut can't be served, both say why:
 
 | Status | Means | Do |
 | --- | --- | --- |
@@ -107,7 +196,37 @@ Radiolab has ~700+ episodes averaging ~45 min ⇒ roughly **500–600 hours of a
 |---|---|---|---|
 | `mlx-whisper` large-v3 | M-series Mac | ~8–15× realtime | ~40–70 h |
 | `faster-whisper` large-v3 fp16 | RTX 3090/4090 | ~30–50× | ~12–20 h |
+| whisper.cpp large-v3-turbo, Vulkan | AMD RX 9070 XT | ~36× (measured) | ~15 h |
+| whisper.cpp large-v3, Vulkan | AMD RX 9070 XT | ~9× (measured) | ~2.5 days |
+| `faster-whisper` large-v3 int8 | 16-core desktop CPU, 4 threads | ~4.5× (measured) | ~5 days |
 | `faster-whisper` medium.en int8 | CPU only | ~1–2× | weeks — use `--limit` and let it run |
+
+On that 16-core CPU, more threads or more copies at once added little: three copies side by side got through about 1.5 times what one did, not three times, most likely because they share the memory bus. A GPU, not more CPU, is the way to go faster.
+
+### Transcribing on a GPU
+
+`RAGIO_WHISPER_BACKEND=whispercpp` runs whisper.cpp's `whisper-cli` once per episode, on whatever GPU it was built for: Vulkan covers AMD and Intel cards with no ROCm install, CUDA covers NVIDIA, and Metal is on by default on a Mac. Build it once:
+
+```bash
+git clone --depth 1 https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON   # or -DGGML_CUDA=ON; neither on a Mac
+cmake --build build -j --target whisper-cli                  # Vulkan needs libvulkan-dev and glslc
+sh models/download-ggml-model.sh large-v3-turbo              # 1.6 GB
+sh models/download-vad-model.sh silero-v5.1.2                # 0.9 MB: voice detection, as faster-whisper's
+```
+
+Then point ragio at them (defaults: `whisper-cli` on `PATH`, both files in `data/models/`):
+
+```bash
+RAGIO_WHISPER_BACKEND=whispercpp
+RAGIO_WHISPERCPP_BIN=/path/to/whisper.cpp/build/bin/whisper-cli
+RAGIO_WHISPERCPP_MODEL=/path/to/whisper.cpp/models/ggml-large-v3-turbo.bin
+RAGIO_WHISPERCPP_VAD_MODEL=/path/to/whisper.cpp/models/ggml-silero-v5.1.2.bin
+```
+
+ragio asks for word alignment (with flash attention off: whisper.cpp drops word times when it is on), voice detection with faster-whisper's settings (whisper.cpp's own cut tightly enough to drop whole sentences), and a short punctuated prompt carried into every 30-second window, without which a tenth of the words came out with no punctuation or capitals. Word times are moved 0.32 s earlier (`RAGIO_WHISPERCPP_SHIFT`; 0.24 for large-v3) to line up with faster-whisper's. On ten minutes of one episode, turbo's words differed from faster-whisper large-v3's on 6% of words (large-v3 on whisper.cpp: 5%), and 90% of word starts agreed within 0.28 s. Each transcript records the model that made it, so an archive can mix them; [ADR 0005](docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md) has the measurements. The GPU is shared with Ollama: a large answer model and Whisper at once may not fit in its memory.
+
+Two runs of `transcribe` can share the queue, say one on the GPU and one on the CPU: before each episode a run checks that it is still waiting and that no other live run is on it, so each takes the next episode the other has not. A run started before runs were recorded cannot be seen: stop it first.
 
 Transcription is resumable and idempotent (transcript JSON is cached), so run it in the background over several nights. Everything downstream (chunk/index) is minutes, not hours. An episode whose download or transcription fails is marked `failed` with the reason, and later runs skip it; see [Troubleshooting the pipeline](#troubleshooting-the-pipeline) to retry it.
 
@@ -124,7 +243,7 @@ Each flag requeues only its own stage's failures. The transcript cache in `data/
 
 ## Configuration
 
-All knobs are environment variables with defaults in `ragio/config.py` — chunk size, top-k, hybrid on/off, model names, collection names, audio backend. See `.env.example`.
+All knobs are environment variables with defaults in `ragio/config.py` — chunk size, top-k, hybrid on/off, model names, collection names, audio backend, and whether the page may start steps (`RAGIO_JOBS`). See `.env.example`; the Pipeline view lists every setting in effect and whether it is set or the default.
 
 ## Evaluation
 
@@ -145,18 +264,26 @@ The licence does not cover Radiolab's content. The audio and transcripts belong 
 ```
 app.py                FastAPI app (all endpoints)
 ragio/config.py       env-driven settings
-ragio/db.py           SQLite schema + docstore helpers
+ragio/db.py           SQLite schema + docstore helpers; the FTS5 search index and its triggers
 ragio/catalog.py      RSS → episodes; MP3 download
 ragio/transcribe.py   Whisper backends → transcripts JSON + segments
 ragio/chunk.py        segments → windows
 ragio/index.py        LlamaIndex + Qdrant (segments + episode summaries)
 ragio/rag.py          retrieve / expand / prompt / answer
+ragio/textsearch.py   exact-word search over the transcripts (SQLite FTS5)
+ragio/transcript.py   a transcript as paragraphs, plain text, WebVTT or SRT
+ragio/cite.py         citations: text, Markdown, BibTeX, JSON
 ragio/clips.py        ffmpeg clips + audio-native "deep listen"
 ragio/evaluate.py     retrieval hit-rate
-static/index.html     the UI
+static/index.html     the UI's page: header, player bar, shortcuts dialog
+static/app.css        its stylesheet: one token block (light and dark), then components
+static/app.js         the shell: routes #/ask, #/search, #/episodes, #/episode/<id>
+static/js/            one module per view, the player, and core.js (pure logic, unit-tested)
 eval/questions.jsonl  your golden questions
 tests/                offline tests (python -m pytest -q; no Qdrant, Ollama or corpus needed)
+tests/ui/             the UI's logic tests (node --test, run from pytest by tests/test_ui.py)
 docs/                 constitution, ADRs, amendments; docs/README.md indexes every document
+docs/assets/ui/       screenshots of the UI on an invented corpus
 features/             feature catalog (features.yml)
 tools/                fleet tools vendored from bamr87/bamr87, such as docs_index.py
 ```

@@ -10,7 +10,7 @@ Parent → child:  episode  →  window[idx] (start, end)  →  segments (exact 
 """
 from __future__ import annotations
 
-from . import config, db
+from . import config, db, jobs
 
 
 def build_windows(segments: list[dict], target_words: int = config.WINDOW_TARGET_WORDS,
@@ -47,15 +47,18 @@ def chunk_pending() -> None:
     with db.tx() as conn:
         todo = db.episodes_with_status(conn, "transcribed")
     print(f"chunk: {len(todo)} episodes")
-    for ep in todo:
-        with db.tx() as conn:
-            segs = [dict(r) for r in conn.execute(
-                'SELECT start, "end", text FROM segments WHERE episode_id=? ORDER BY idx', (ep["id"],))]
-            wins = build_windows(segs)
-            conn.execute("DELETE FROM windows WHERE episode_id=?", (ep["id"],))
-            conn.executemany(
-                'INSERT INTO windows (episode_id, idx, start, "end", text) VALUES (?,?,?,?,?)',
-                [(ep["id"], w["idx"], w["start"], w["end"], w["text"]) for w in wins],
-            )
-            db.set_status(conn, ep["id"], "chunked")
-        print(f"  ✓ {ep['title'][:60]}  {len(segs)} segments → {len(wins)} windows")
+    with jobs.track("chunk", len(todo)) as job:
+        for ep in todo:
+            job.item(ep["id"], ep["title"])
+            with db.tx() as conn:
+                segs = [dict(r) for r in conn.execute(
+                    'SELECT start, "end", text FROM segments WHERE episode_id=? ORDER BY idx', (ep["id"],))]
+                wins = build_windows(segs)
+                conn.execute("DELETE FROM windows WHERE episode_id=?", (ep["id"],))
+                conn.executemany(
+                    'INSERT INTO windows (episode_id, idx, start, "end", text) VALUES (?,?,?,?,?)',
+                    [(ep["id"], w["idx"], w["start"], w["end"], w["text"]) for w in wins],
+                )
+                db.set_status(conn, ep["id"], "chunked")
+            print(f"  ✓ {ep['title'][:60]}  {len(segs)} segments → {len(wins)} windows")
+            job.advance()
