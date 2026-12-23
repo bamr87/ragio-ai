@@ -40,8 +40,8 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR1: Parse the Radiolab RSS feed into a SQLite catalog of episodes with per-episode pipeline status (`catalogued → downloaded → transcribed → chunked → indexed | failed`).
 - FR2: Download episode audio locally, resumably, with an optional `--limit`.
 - FR3: Transcribe audio locally with Whisper (`faster-whisper`, `mlx-whisper`, or whisper.cpp's `whisper-cli` on a GPU through Vulkan, CUDA or Metal), producing segments with start/end and word timestamps, cached as JSON with the model that made them, with VAD to skip music beds. Two runs can share the queue without repeating an episode.
-- FR4: Merge Whisper segments into retrieval windows (~220 words, ≤120 s, 1-segment overlap) stored in SQLite.
-- FR5: Embed windows into Qdrant with deterministic point ids (`uuid5(episode_id:idx)`) and a payload sufficient to jump to the moment; re-indexing upserts.
+- FR4: Merge Whisper segments into retrieval windows (~220 words, ≤120 s, 1-segment overlap) stored in SQLite, leaving out material inserted into the file at download (FR28); no window spans it.
+- FR5: Embed windows into Qdrant with deterministic point ids (`uuid5(episode_id:idx)`) and a payload sufficient to jump to the moment; re-indexing upserts, and deletes the points of an episode that are no longer among its windows.
 - FR6: Build an optional episode-summary collection (summary, themes, people) for "which episodes are about X?" questions.
 - FR7: Answer questions by hybrid (dense + BM25) retrieval, ±1 neighbor expansion, grouping by episode, and an Ollama LLM prompt that cites evidence labels; available from the CLI, as JSON and as an SSE stream. When Qdrant or Ollama is down, the JSON answer is a `503` that names the reason; a failure in the stream arrives as an `error` event followed by `done`.
 - FR8: Provide retrieval-only search grouped by episode, with the same `503` when a dependency is down.
@@ -57,7 +57,8 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR18: Attach a speaker to every part of the transcript (diarization on the CPU, no gated model), cutting a segment where the voice changes. A voice has a name only from words in the episode, from the reader, or from a local model's suggestion that is marked as one, with its evidence; it is never recognised across episodes (`python -m ragio context`, `python -m ragio speakers`).
 - FR25: Record what overlays the words at each second: music and its instruments, sounds, phone-quality audio, sponsor messages and credits. Show speakers and overlays in the transcript, on an overview of the whole episode and in the player; include them in the transcript downloads, the embedded text, the index payload, the prompt and the sources. An episode without them works as before.
 - FR26: Show the pipeline in the UI: episodes per stage, how many wait for each step, the transcription speed and when the downloaded episodes will be transcribed, the runs in progress wherever they were started (a terminal, a timer or the page) with episodes done of total, the episode being worked on, speed, time left and output, the recent runs with how they ended, and the settings the steps run with. Every step records its runs in SQLite as it goes (`GET /api/pipeline`; `python -m ragio status` lists the runs in progress).
-- FR27: Start any pipeline step from the UI with the options its command takes, showing the command it runs, and stop a step the page started. One run of a step at a time; `index` and `context` wait for each other; a transcription the page cannot see blocks another. Only a page opened at localhost may start or stop a step, and `RAGIO_JOBS=0` turns it off (`POST /api/jobs`, `POST /api/jobs/{id}/stop`, `GET /api/jobs/{id}/log`; `python -m ragio update` runs chunk, context and index in turn).
+- FR27: Start any pipeline step from the UI with the options its command takes, showing the command it runs, and stop a step the page started. One run of a step at a time; `index` and `context` wait for each other; a transcription the page cannot see blocks another. Only a page opened at localhost may start or stop a step, and `RAGIO_JOBS=0` turns it off (`POST /api/jobs`, `POST /api/jobs/{id}/stop`, `GET /api/jobs/{id}/log`; `python -m ragio update` runs repeats, chunk, context and index in turn).
+- FR28: Find the material heard in many episodes, and tell what the feed's ad server inserted into the files at download from what recurs in the show as produced (credits, underwriting, its ident): by when the episodes that share it were published, and by the ad slot around it. Each span keeps the rule that decided it, how many episodes share it and their years (`python -m ragio repeats`, `--dry-run` to only report). Inserted material is left out of the retrieval windows, so search by meaning, exact-word search and answers never return it, and neither a passage nor its clip spans it; the transcript keeps it, set apart and labelled, and its JSON lists every span. An episode whose inserted material changes goes back to be split and indexed again ([ADR 0006](docs/adr/0006-leave-inserted-material-out-of-search.md)).
 
 ### Roadmap (planned)
 
@@ -114,6 +115,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [RAGIO-023](features/features.yml) | Sound and source context | shipped | [`static/js/score.js`](static/js/score.js) · [`README.md`](README.md) | FR25, FR12 |
 | [RAGIO-024](features/features.yml) | Pipeline view and runs | shipped | [`static/js/pipeline.js`](static/js/pipeline.js) · [`docs/adr/0004-run-pipeline-steps-from-the-page.md`](docs/adr/0004-run-pipeline-steps-from-the-page.md) | FR26, FR27, FR13, NFR2 |
 | [RAGIO-025](features/features.yml) | Transcription on a GPU with whisper.cpp | shipped | [`ragio/transcribe.py`](ragio/transcribe.py) · [`docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md`](docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md) | FR3, NFR1 |
+| [RAGIO-026](features/features.yml) | Inserted ads left out of search | shipped | [`ragio/repeats.py`](ragio/repeats.py) · [`docs/adr/0006-leave-inserted-material-out-of-search.md`](docs/adr/0006-leave-inserted-material-out-of-search.md) | FR28, FR4, FR5, FR23 |
 
 **Requirement → feature trace**
 
@@ -125,8 +127,8 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | NFR2 | RAGIO-001, RAGIO-002, RAGIO-024 |
 | FR3 | RAGIO-002, RAGIO-025 |
 | NFR1 | RAGIO-002, RAGIO-021, RAGIO-025 |
-| FR4 | RAGIO-003 |
-| FR5 | RAGIO-004 |
+| FR4 | RAGIO-003, RAGIO-026 |
+| FR5 | RAGIO-004, RAGIO-026 |
 | FR6 | RAGIO-004 |
 | FR7 | RAGIO-005, RAGIO-009 |
 | FR8 | RAGIO-005, RAGIO-009 |
@@ -148,9 +150,10 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | FR20 | RAGIO-018 |
 | FR21 | RAGIO-019 |
 | FR22 | RAGIO-020 |
-| FR23 | RAGIO-021 |
+| FR23 | RAGIO-021, RAGIO-026 |
 | FR24 | RAGIO-022 |
 | FR25 | RAGIO-023 |
 | FR26 | RAGIO-024 |
 | FR27 | RAGIO-024 |
+| FR28 | RAGIO-026 |
 <!-- features:end -->

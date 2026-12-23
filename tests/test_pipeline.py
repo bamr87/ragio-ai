@@ -224,10 +224,15 @@ class StepTests(unittest.TestCase):
         self.assertIn("started here", jobs.blocked("context", [run("index", "page")], None))
         self.assertIsNotNone(jobs.blocked("update", [run("chunk")], None))
         self.assertIsNotNone(jobs.blocked("chunk", [run("update", "timer")], None))
+        # finding inserted material sends episodes back to be split: neither may run beside it
+        self.assertIsNotNone(jobs.blocked("chunk", [run("repeats")], None))
+        self.assertIsNotNone(jobs.blocked("repeats", [run("index")], None))
+        self.assertIsNone(jobs.blocked("repeats", [run("context")], None))
+        self.assertEqual(jobs.argv("repeats", {"dry_run": True}), ["--dry-run"])
 
     def test_the_page_is_told_every_step_with_its_command(self) -> None:
         names = [step["name"] for step in jobs.steps()]
-        self.assertEqual(names, ["catalog", "download", "transcribe", "update", "chunk", "context", "index"])
+        self.assertEqual(names, ["catalog", "download", "transcribe", "update", "repeats", "chunk", "context", "index"])
         transcribe = next(step for step in jobs.steps() if step["name"] == "transcribe")
         self.assertEqual(transcribe["command"], "python -m ragio transcribe")
         self.assertEqual([o["flag"] for o in transcribe["options"]], ["--limit", "--retry-failed", "--backend"])

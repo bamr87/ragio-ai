@@ -51,6 +51,7 @@ python -m ragio find '"placebo effect"'   # exact words: needs neither Qdrant no
 python -m ragio download
 python -m ragio transcribe        # the long one: see "Compute plan" below
 python -m ragio context           # optional: who is speaking, music and sounds (see "Speakers and sound")
+python -m ragio repeats           # what the ad server inserted at download, left out of search (see below)
 python -m ragio chunk
 python -m ragio index
 python -m ragio index --summaries # optional parent index (needs the LLM)
@@ -117,6 +118,17 @@ python -m ragio speakers <episode_id> --name 18="Robert Sapolsky"   # name or co
 
 **These are estimates.** A voice is named only by words in the episode ("I'm Colby Hall"), by you, or by a suggestion, which keeps a question mark until you confirm it. One person can appear as two voices: give both the same name and they read as one. Voices are never matched across episodes and no voiceprint is kept. The first run fetches three models (about 150 MB, pinned by checksum) into `data/models/`. Why these models: [ADR 0003](docs/adr/0003-speaker-and-sound-context.md).
 
+## Inserted at download
+
+The feed's ad server puts spots into each file as it is downloaded, so a 2008 episode can open with a 2026 phone ad. `python -m ragio repeats` finds them, from the transcripts alone, in seconds for the whole archive: it compares every transcript with every other for material heard in many episodes, and tells what was inserted from what recurs in the show as produced.
+
+| Origin | How it is told | Examples | What happens to it |
+| --- | --- | --- | --- |
+| Inserted at download | heard in old and new episodes alike, or in the same ad slot as such a spot | phone, therapy and cat food ads, the membership drive, other shows' promos | left out of every passage: search by meaning, exact-word search and answers never return it, and no source's clip plays it |
+| Recurring in the show | heard only in one era of the show | credits, underwriting by science foundations, the show's ident | kept, like the rest of the episode |
+
+The transcript keeps inserted material where it is heard, set apart under a heading that says how many episodes share it and in which years, and the text download marks it too. `--dry-run` reports without storing anything. `repeats` is the first step of `update`, because a new episode can make material in older ones common: an episode whose inserted material changed goes back to be split and indexed again. On this machine's archive it found 41.8 hours inserted in 677 of 681 episodes (8% of the audio), holding 1,311 of the 1,690 sponsor messages; the show's ident is sometimes left out with a pre-roll that ends right before it ([ADR 0006](docs/adr/0006-leave-inserted-material-out-of-search.md)).
+
 ## Transcripts and citations
 
 ```bash
@@ -125,7 +137,7 @@ python -m ragio transcript <episode_id> --format vtt    # or srt, or json
 python -m ragio ask "…" --cite bibtex                   # the sources as references: text | md | bibtex | json
 ```
 
-`GET /api/episodes/{id}/transcript` returns the transcript as paragraphs of timestamped segments (`&words=true` adds Whisper's word timings), or as a file with `?format=txt|vtt|srt`. `GET /api/episodes/{id}/audio` serves the downloaded episode and answers Range requests, so a player seeks to a second without fetching the hour before it. It is the file the timestamps were measured on; feeds stitch different ads into each download.
+`GET /api/episodes/{id}/transcript` returns the transcript as paragraphs of timestamped segments (`&words=true` adds Whisper's word timings), with `repeats` listing the material heard in many episodes (its origin, rule, episodes and years), or as a file with `?format=txt|vtt|srt`. `GET /api/episodes/{id}/audio` serves the downloaded episode and answers Range requests, so a player seeks to a second without fetching the hour before it. It is the file the timestamps were measured on; feeds stitch different ads into each download.
 
 `POST /api/ask` with `"cite": "text" | "md" | "bibtex" | "json"` adds `references`, built from `sources`; without `cite` the response is unchanged. A citation names the show, the episode, its date, the time range and the episode page (`Radiolab, "Placebo" (2007-05-18), 12:34–14:02, https://…`) and never carries transcript text. The UI's Copy citation and Copy Markdown write the same strings; Copy link gives the deep link.
 
@@ -150,7 +162,7 @@ The Pipeline view starts a step by running the same command you would type, `pyt
 | `POST /api/jobs/{id}/stop` | Stops a step the page started: SIGTERM, then a kill after 15 s. `409` for a run started elsewhere: stop it there. |
 | `GET /api/jobs/{id}/log` | The last lines of a step's output. |
 
-`python -m ragio update` runs `chunk`, `context` and `index` in turn: what makes new transcripts searchable, and what to put on a timer while a long transcription runs.
+`python -m ragio update` runs `repeats`, `chunk`, `context` and `index` in turn: what makes new transcripts searchable, and what to put on a timer while a long transcription runs.
 
 ### When Qdrant or Ollama is down
 
@@ -160,17 +172,18 @@ The Pipeline view starts a step by running the same command you would type, `pyt
 
 ```
 episode (id, title, published, description, audio_url, page_url, summary, status)
-  └── window[idx]  (start, end, text)       ← what gets embedded; ~220 words / ≤120 s, 1-segment overlap
+  └── window[idx]  (start, end, text, part) ← what gets embedded; ~220 words / ≤120 s, 1-segment overlap
         └── segment[idx] (start, end, text) ← raw Whisper segments; exact word timing lives in the JSON
   └── speakers, utterances, context_spans   ← from `ragio context`: segments cut by voice, and what overlays them
+  └── repeats                               ← from `ragio repeats`: material heard in many episodes, inserted or as produced
 ```
 
-Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts instead of duplicating. Every Qdrant payload carries `episode_id, idx, title, published, start, end, page_url`, and `speakers, sounds, section` where known — enough to jump straight to the moment in the audio without touching SQLite. SQLite is consulted only to expand a hit with its neighboring windows (parent context) before generation.
+Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts instead of duplicating, and deletes the episode's points that are no longer windows. Every Qdrant payload carries `episode_id, idx, title, published, start, end, page_url`, and `speakers, sounds, section` where known — enough to jump straight to the moment in the audio without touching SQLite. SQLite is consulted only to expand a hit with its neighboring windows (parent context) before generation.
 
 ## Query flow (`ragio/rag.py`)
 
 1. Hybrid search (dense + BM25) → top-8 windows
-2. Expand each hit ±1 window from SQLite; merge overlapping ranges within an episode, up to 10 minutes per passage so each one plays as a single clip
+2. Expand each hit ±1 window from SQLite; merge overlapping ranges within an episode, up to 10 minutes per passage so each one plays as a single clip, never across material inserted at download
 3. Group by episode, rank by best score
 4. Prompt with labelled evidence `[E3] Title (date) @ 12:04–14:31` and ask the LLM to cite labels
 5. Return answer + sources, each with `clip_url` → `/api/clip?ep=…&start=…&end=…` (ffmpeg, cached)
@@ -267,7 +280,8 @@ ragio/config.py       env-driven settings
 ragio/db.py           SQLite schema + docstore helpers; the FTS5 search index and its triggers
 ragio/catalog.py      RSS → episodes; MP3 download
 ragio/transcribe.py   Whisper backends → transcripts JSON + segments
-ragio/chunk.py        segments → windows
+ragio/repeats.py      material heard in many episodes: what was inserted at download, what recurs as produced
+ragio/chunk.py        segments → windows, without inserted material
 ragio/index.py        LlamaIndex + Qdrant (segments + episode summaries)
 ragio/rag.py          retrieve / expand / prompt / answer
 ragio/textsearch.py   exact-word search over the transcripts (SQLite FTS5)

@@ -20,6 +20,10 @@ Speakers and sound: once `python -m ragio context` has run, a segment is cut whe
 changes, a paragraph belongs to one speaker, and the document carries `context` (the speakers, the
 spans of music, sounds, phone-quality audio and sponsor messages, and the wordless stretches). The
 files say it too: names in the text, <v Name> voices in WebVTT, [Music] where nobody speaks.
+
+Repeated material: once `python -m ragio repeats` has run, `repeats` lists what the episode shares
+with many others, each span with its origin and why (ragio/repeats.py). What was inserted at
+download stays in the transcript, in paragraphs of its own, and the text file says where it is.
 """
 from __future__ import annotations
 
@@ -27,7 +31,7 @@ import json
 import logging
 from pathlib import Path
 
-from . import config, context, db
+from . import config, context, db, repeats
 
 log = logging.getLogger("ragio.transcript")
 
@@ -128,6 +132,7 @@ def load(episode_id: str, words: bool = False) -> dict | None:
             return None
         segments = [dict(row) for row in db.get_segments(conn, episode_id)]
         found = context.load(conn, episode_id, segments) if segments else None
+        repeated = repeats.spans(conn, episode_id, segments) if segments else []
     audio = ep["audio_path"]
     episode = {key: ep[key] for key in ("id", "title", "published", "duration_sec", "page_url",
                                         "status", "error", "description", "summary")}
@@ -135,11 +140,12 @@ def load(episode_id: str, words: bool = False) -> dict | None:
     counted = {"segments": len(segments), "words": sum(len(seg["text"].split()) for seg in segments)}
     if words:
         counted["word_timings"] = attach_words(segments, cached_segments(episode_id))
-    breaks = []
+    breaks = [at for s in repeated if s["origin"] == repeats.INSERTED for at in (s["start"], s["end"])]
     if found:
         segments = by_speaker(segments, found.pop("utterances"))
-        breaks = [at for s in found["spans"] if s["layer"] == "section" for at in (s["start"], s["end"])]
-    return {"episode": episode, "paragraphs": paragraphs(segments, breaks), **counted, "context": found}
+        breaks += [at for s in found["spans"] if s["layer"] == "section" for at in (s["start"], s["end"])]
+    return {"episode": episode, "paragraphs": paragraphs(segments, breaks), **counted, "context": found,
+            "repeats": repeated}
 
 
 def cached_segments(episode_id: str) -> list | None:
@@ -226,6 +232,9 @@ def _text(doc: dict) -> str:
         body.append((p["start"], f"[{p['start_hms']}] {f'{name}: ' if name and name != speaking else ''}{said}\n"))
         speaking = name or speaking
     body += [(cue["start"], f"[{fmt_ts(cue['start'])}] [{cue['label']}]\n") for cue in (doc.get("context") or {}).get("cues", ())]
+    # Before the paragraph that opens it: a sort is stable, and these come first.
+    body = [(s["start"], f"[{fmt_ts(s['start'])}–{fmt_ts(s['end'])}] [{s['label']}: left out of search and answers]\n")
+            for s in doc.get("repeats", ()) if s["origin"] == repeats.INSERTED] + body
     return "\n".join(head + [line for _, line in sorted(body, key=lambda item: item[0])])
 
 

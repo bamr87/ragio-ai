@@ -307,6 +307,19 @@ export function spanText(span) {
   return span.detail ? `${span.label} (${span.detail})` : span.label;
 }
 
+/**
+ * The material the ad server inserted into the file at download (ragio/repeats.py), as parts of the
+ * transcript beside its sponsor messages and credits: {label, start, end, detail, why}.
+ */
+export function insertedParts(doc) {
+  return ((doc && doc.repeats) || []).filter((span) => span.origin === 'inserted').map((span) => {
+    const years = span.first_year && span.last_year
+      ? (span.first_year === span.last_year ? `, ${span.first_year}` : `, ${span.first_year}–${span.last_year}`) : '';
+    return { layer: 'section', label: span.label || 'Inserted at download', start: span.start, end: span.end,
+      detail: `heard in ${span.episodes} episodes${years}; left out of search and answers`, why: span.why || '' };
+  });
+}
+
 /** The spans that cover a second. */
 export function spansAt(spans, time) {
   return spans.filter((span) => span.start <= time && time < span.end);

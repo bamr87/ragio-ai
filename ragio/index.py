@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 
 import qdrant_client
+from qdrant_client import models
 from llama_index.core import Settings, StorageContext, VectorStoreIndex
 from llama_index.core.schema import TextNode
 from llama_index.embeddings.ollama import OllamaEmbedding
@@ -87,6 +88,21 @@ def _window_nodes(conn, ep) -> list[TextNode]:
     return nodes
 
 
+def drop_stale(client: qdrant_client.QdrantClient, collection: str, episode_ids: list[str], kept: list[str]) -> None:
+    """Delete the points of these episodes that are not in `kept`, the ones just written.
+
+    Point ids come from the window's number, so re-indexing overwrites them; but an episode cut
+    into fewer windows than before (a new transcript, inserted material left out) keeps its old
+    last ones, holding words no window has now. Deleting after writing means an episode is never
+    missing from search meanwhile.
+    """
+    if not kept and not client.collection_exists(collection):
+        return  # nothing was written, so there may be no collection yet to delete from
+    client.delete(collection, wait=True, points_selector=models.FilterSelector(filter=models.Filter(
+        must=[models.FieldCondition(key="episode_id", match=models.MatchAny(any=episode_ids))],
+        must_not=[models.HasIdCondition(has_id=kept)])))
+
+
 def index_segments(recreate: bool = False, batch_episodes: int = 10) -> None:
     configure_llamaindex()
     client = qdrant()
@@ -104,6 +120,7 @@ def index_segments(recreate: bool = False, batch_episodes: int = 10) -> None:
             with db.tx() as conn:
                 nodes = [n for ep in batch for n in _window_nodes(conn, ep)]
             VectorStoreIndex(nodes=nodes, storage_context=ctx, show_progress=True)
+            drop_stale(client, config.SEGMENT_COLLECTION, [ep["id"] for ep in batch], [n.id_ for n in nodes])
             with db.tx() as conn:
                 for ep in batch:
                     db.set_status(conn, ep["id"], "indexed")

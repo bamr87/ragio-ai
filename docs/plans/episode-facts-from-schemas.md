@@ -4,6 +4,7 @@
 
 - **Goal**: query, organise and group every episode by the structured data elements they share (type, show, series, sponsor, year, people, places, length, sound), both in the web app and for analytics, from facts that are complete, consistent enough to group on, and open about where each came from.
 - **Status**: proposed, 2026-12-22, by an agent for the maintainer. Nothing here is a requirement or a feature until the maintainer approves it ([constitution](../constitution.md) § 4).
+- **Progress**: the first step of § 3.0.3 and § 3.2.4, repeated and inserted material, is built as RAGIO-026 ([ADR 0006](../adr/0006-leave-inserted-material-out-of-search.md)), with decision 3 taken as recommended. It tells the two kinds apart by era across the archive, not by year spread (see the ADR).
 - **Measured on**: the 626 indexed episodes on that date. The 55 being re-transcribed are left out.
 - **Related**:
   - RAGIO-023 (sponsor messages and credits, found today by their opening words);

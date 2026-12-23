@@ -12,9 +12,12 @@
 // Where `ragio context` has listened to the episode, each paragraph names its speaker, the words
 // spoken over music are underlined, sounds are noted where they start, and the score (score.js)
 // lays the whole hour out above the text.
+//
+// What the ad server inserted into the file at download (`ragio repeats`) is shown where it is
+// heard, set apart under a heading that says so and why: search and answers leave it out.
 
 import {
-  citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, safeUrl, segmentAt, spanText, spansIn, speakerOf,
+  citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, insertedParts, safeUrl, segmentAt, spanText, spansIn, speakerOf,
   voiceEvidence, voiceName, voiceSlots, wordAt, wordFrom, wordTo,
 } from './core.js';
 import { momentUrl } from './components.js';
@@ -178,7 +181,8 @@ export function render(main, { id, params, ready, restoring }) {
     const context = doc.context;
     const slots = context ? voiceSlots(context.speakers) : new Map();
     const layer = (name) => (context ? context.spans.filter((span) => span.layer === name) : []);
-    const music = layer('music'), sounds = layer('sound'), line = layer('line'), sections = layer('section');
+    const music = layer('music'), sounds = layer('sound'), line = layer('line');
+    const sections = [...insertedParts(doc), ...layer('section')];  // inserted first: it names the whole slot
     const cues = context ? [...context.cues] : [];
     const noted = new Set();   // a span is noted once, where it starts
     const rows = [];
@@ -198,7 +202,10 @@ export function render(main, { id, params, ready, restoring }) {
       if (section !== part) {
         part = section;
         last = '';
-        if (section) rows.push(h('p', { class: 'part-head meta' }, icon('megaphone'), `${section.label} · ${fmtTime(section.start)}–${fmtTime(section.end)}`));
+        if (section) {
+          rows.push(h('p', { class: 'part-head meta', title: section.why || '' }, icon('megaphone'),
+            `${section.label} · ${fmtTime(section.start)}–${fmtTime(section.end)}${section.detail ? ` · ${section.detail}` : ''}`));
+        }
       }
       const speaker = speakerOf(context, para.speaker);
       const phone = spansIn(line, para.start, para.end, (para.end - para.start) / 2).length > 0;
