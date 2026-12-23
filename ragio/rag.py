@@ -71,7 +71,7 @@ def retrieve(question: str, neighbors: int = config.NEIGHBOR_WINDOWS) -> list[Ep
         for n in nodes:
             md = n.metadata
             ep_id, idx = md["episode_id"], int(md["idx"])
-            rows = db.get_windows(conn, ep_id, idx - neighbors, idx + neighbors)
+            rows = _one_part(db.get_windows(conn, ep_id, idx - neighbors, idx + neighbors), idx)
             if rows and not _playable(rows[0]["start"], rows[-1]["end"]):
                 rows = db.get_windows(conn, ep_id, idx, idx)  # with neighbors it would not play
             if not rows:
@@ -97,6 +97,13 @@ def retrieve(question: str, neighbors: int = config.NEIGHBOR_WINDOWS) -> list[Ep
     return sorted(by_episode.values(), key=lambda h: h.score, reverse=True)
 
 
+def _one_part(rows: list, idx: int) -> list:
+    """The rows in the same part as window `idx`: a neighbour across material inserted at download
+    would make the passage's clip play the ad (chunk.py, docs/adr/0006)."""
+    part = next((row["part"] for row in rows if row["idx"] == idx), None)
+    return [row for row in rows if row["part"] == part]
+
+
 def _playable(start: float, end: float) -> bool:
     """True when /api/clip accepts the clip URL build_prompt writes for [start, end]. The URL carries
     0.1 s-rounded times and the endpoint subtracts those, so compare the same rounded values."""
@@ -105,8 +112,8 @@ def _playable(start: float, end: float) -> bool:
 
 def _merge_overlaps(passages: list[Passage]) -> list[Passage]:
     """Hits in the same episode whose expanded ranges touch become one passage, while it still fits
-    one clip. Past that, the hit starts a new passage after the last one, so every source plays and
-    no two sources repeat a window."""
+    one clip and holds no inserted material. Past that, the hit starts a new passage after the last
+    one, so every source plays and no two sources repeat a window."""
     merged: list[Passage] = []
     for p in passages:
         if merged and p.lo_idx <= merged[-1].hi_idx + 1:
@@ -116,7 +123,7 @@ def _merge_overlaps(passages: list[Passage]) -> list[Passage]:
                 continue
             with db.tx() as conn:
                 rows = db.get_windows(conn, p.episode_id, last.lo_idx, p.hi_idx)
-            if _playable(rows[0]["start"], rows[-1]["end"]):
+            if len({r["part"] for r in rows}) == 1 and _playable(rows[0]["start"], rows[-1]["end"]):
                 last.hi_idx = rows[-1]["idx"]
                 last.end = rows[-1]["end"]
                 last.text = " ".join(r["text"] for r in rows)

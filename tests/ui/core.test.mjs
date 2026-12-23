@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import {
   answerMarkdown, buildHash, citeBibtex, citeMarkdown, citeQuote, citeStart, citeText, findInSegments, findMatches,
-  fmtDuration, fmtSpan, fmtTime, highlightParts, itemSource, jobProgress, momentHash, notebookMarkdown, parseAnswer, parseRoute, parseTime, safeUrl,
+  fmtDuration, fmtSpan, fmtTime, highlightParts, insertedParts, itemSource, jobProgress, momentHash, notebookMarkdown, parseAnswer, parseRoute, parseTime, safeUrl,
   scoreLanes, segmentAt, spansAt, spansIn, speakerOf, spokenNow, statusCounts, stepCommand, timeTicks, voiceEvidence, voiceName, voiceSlots, voicesLine,
   wordAt, wordFrom, wordTo, yearSeries,
 } from '../../static/js/core.js';
@@ -300,4 +300,21 @@ test('jobProgress: the share done, the time left from the time per episode so fa
   assert.equal(jobProgress({ total: null, done: 0, failed: 0, busy: 0, audio: 0 }, now).fraction, null);
   // The current episode taking longer than the average never makes the time left negative.
   assert.equal(jobProgress({ total: 2, done: 1, failed: 0, busy: 100, audio: 0, item_started: now - 500 }, now).left, 0);
+});
+
+test('insertedParts names what was inserted at download, with where it was heard, and nothing else', () => {
+  const doc = { repeats: [
+    { origin: 'inserted', label: 'Inserted at download', start: 1, end: 98, episodes: 559, first_year: 2006, last_year: 2026,
+      why: 'heard in old and new episodes alike' },
+    { origin: 'produced', label: 'Recurring in the show', start: 3000, end: 3012, episodes: 40, first_year: 2008, last_year: 2015 },
+    { origin: 'inserted', start: 1500, end: 1530, episodes: 12, first_year: 2026, last_year: 2026 },
+  ] };
+  assert.deepEqual(insertedParts(doc).map((part) => [part.layer, part.label, part.start, part.end, part.detail]), [
+    ['section', 'Inserted at download', 1, 98, 'heard in 559 episodes, 2006–2026; left out of search and answers'],
+    ['section', 'Inserted at download', 1500, 1530, 'heard in 12 episodes, 2026; left out of search and answers'],
+  ]);
+  assert.equal(insertedParts(doc)[0].why, 'heard in old and new episodes alike');
+  assert.deepEqual(insertedParts({ repeats: [] }), []);
+  assert.deepEqual(insertedParts({}), [], 'a transcript from before `ragio repeats` has none');
+  assert.deepEqual(insertedParts(null), []);
 });

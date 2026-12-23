@@ -42,11 +42,16 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("speakers", help="list an episode's voices, or name them")
     sp.add_argument("episode_id")
     sp.add_argument("--name", action="append", default=[], metavar='N="NAME"', help='name voice N; an empty name clears it')
-    sub.add_parser("chunk", help="merge Whisper segments into retrieval windows")
+    rp = sub.add_parser("repeats", help="find material heard in many episodes, and what of it was inserted at download",
+                        description="Compares every transcript with every other (seconds; needs no Qdrant or Ollama). Material "
+                                    "inserted into the files at download is then left out of the passages: episodes whose "
+                                    "inserted material changed go back to transcribed, for `update` to split and index again.")
+    rp.add_argument("--dry-run", action="store_true", help="report what it finds without storing it")
+    sub.add_parser("chunk", help="merge Whisper segments into retrieval windows, leaving out inserted material")
     i = sub.add_parser("index", help="embed windows into Qdrant")
     i.add_argument("--recreate", action="store_true", help="drop and rebuild the Qdrant collection(s) first")
     i.add_argument("--summaries", action="store_true", help="also build the per-episode summary index (needs LLM)")
-    sub.add_parser("update", help="make new transcripts searchable: chunk, then context, then index")
+    sub.add_parser("update", help="make new transcripts searchable: repeats, chunk, context, then index")
     a = sub.add_parser("ask", help="one-shot question from the terminal")
     a.add_argument("question")
     a.add_argument("--cite", choices=["text", "md", "bibtex", "json"],
@@ -107,6 +112,9 @@ def main(argv: list[str] | None = None) -> None:
             if s["evidence"]:
                 why += f" at {fmt_ts(s['evidence_start'] or 0)}: “{s['evidence']}”"
             print(f"  {s['idx'] + 1:>3}  {s['label'][:32]:32} {fmt_ts(s['seconds']):>7}  {why}")
+    elif args.cmd == "repeats":
+        from .repeats import find_repeats
+        find_repeats(dry_run=args.dry_run)
     elif args.cmd == "chunk":
         from .chunk import chunk_pending
         chunk_pending()
@@ -120,8 +128,10 @@ def main(argv: list[str] | None = None) -> None:
         from .chunk import chunk_pending
         from .context import context_pending
         from .index import index_segments
-        with jobs.track("update", 3) as job:
-            for name, run in (("chunk", chunk_pending), ("context", context_pending), ("index", index_segments)):
+        from .repeats import find_repeats
+        steps = (("repeats", find_repeats), ("chunk", chunk_pending), ("context", context_pending), ("index", index_segments))
+        with jobs.track("update", len(steps)) as job:
+            for name, run in steps:
                 job.item(name, jobs.STEPS[name].label)
                 run()
                 job.advance()

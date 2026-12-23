@@ -280,3 +280,17 @@ features:
       date: 2026-12-21
       by: agent
     tags: [transcription, gpu, performance]
+  - id: RAGIO-026
+    title: Inserted ads left out of search
+    description: Finds the material heard in many episodes and tells what the feed's ad server inserted into the files at download from what recurs in the show as produced (credits, underwriting, its ident), by when the episodes that share it were published and by the ad slot around it. Inserted material is in no passage, so search by meaning, exact-word search and answers never return it and no source's clip plays it; the transcript keeps it, set apart and labelled with how many episodes share it, their years and the rule that decided it. `python -m ragio repeats`, the first step of `update`, reads the whole archive in seconds, and an episode whose inserted material changed is split and indexed again.
+    implemented: true
+    status: shipped
+    surface: cli
+    link: ragio/repeats.py
+    docs: docs/adr/0006-leave-inserted-material-out-of-search.md
+    prd: [FR28, FR4, FR5, FR23]
+    tests: [tests/test_repeats.py, tests/test_pipeline.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-22
+      by: agent
+    tags: [retrieval, transcripts, sponsors]

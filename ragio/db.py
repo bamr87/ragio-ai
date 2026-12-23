@@ -44,9 +44,30 @@ CREATE TABLE IF NOT EXISTS windows (    -- child nodes: merged ~200-word timesta
     start      REAL NOT NULL,
     "end"      REAL NOT NULL,
     text       TEXT NOT NULL,
+    part       INTEGER NOT NULL DEFAULT 0, -- which stretch between inserted material it is in: never joined across one
     PRIMARY KEY (episode_id, idx)
 );
 CREATE INDEX IF NOT EXISTS windows_ep ON windows(episode_id, idx);
+
+-- Material heard in many episodes (ragio/repeats.py, docs/adr/0006): what the ad server inserted
+-- into the files at download, which no passage holds, and what recurs in the show as produced.
+-- Rewritten whole by each run of `repeats`.
+CREATE TABLE IF NOT EXISTS repeats (
+    episode_id     TEXT NOT NULL,
+    start          REAL NOT NULL,
+    "end"          REAL NOT NULL,
+    first_segment  INTEGER NOT NULL,      -- segments.idx of its first and last segment
+    last_segment   INTEGER NOT NULL,
+    origin         TEXT NOT NULL,         -- inserted|produced
+    rule           TEXT NOT NULL,         -- why: the repeats.RULES it took in, strongest first, joined by "+"
+    episodes       INTEGER NOT NULL,      -- how many episodes share its words...
+    first_year     INTEGER,               -- ...and the years of the first and last of them
+    last_year      INTEGER,
+    filled         REAL NOT NULL DEFAULT 0, -- seconds of unrepeated material taken in between two inserted runs
+    transcript_key TEXT NOT NULL,         -- the transcript it was found in: another one makes it meaningless
+    version        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS repeats_ep ON repeats(episode_id);
 
 -- What the audio adds to the words (ragio/context.py, docs/adr/0003). An episode has either all of
 -- its context or none; `context_runs` says which.
@@ -95,7 +116,7 @@ CREATE INDEX IF NOT EXISTS context_spans_ep ON context_spans(episode_id);
 -- The step writes it as it goes; a running row whose `beat` stops moving died without saying so.
 CREATE TABLE IF NOT EXISTS jobs (
     id           INTEGER PRIMARY KEY,
-    stage        TEXT NOT NULL,         -- the command: catalog|download|transcribe|chunk|context|index|summaries|update
+    stage        TEXT NOT NULL,         -- the command: catalog|download|transcribe|repeats|chunk|context|index|summaries|update
     options      TEXT NOT NULL DEFAULT '{}',  -- JSON: what it was asked to do
     origin       TEXT NOT NULL,         -- terminal|timer|page
     host         TEXT,
@@ -139,14 +160,32 @@ END;
 FTS_VERSION = 1  # PRAGMA user_version once the index exists and holds every window
 
 _fts_error: str | None = None  # why this SQLite build cannot index, once that is known
+_upgraded: set[str] = set()       # databases whose tables have every column this code reads
 
 
 def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _upgrade(conn)
     _ensure_fts(conn)
     return conn
+
+
+def _upgrade(conn: sqlite3.Connection) -> None:
+    """Add the columns a database made by an older version lacks. `CREATE TABLE IF NOT EXISTS`
+    leaves an existing table as it was, and SQLite adds a column with a default without rewriting it."""
+    if str(config.DB_PATH) in _upgraded:
+        return
+    if "part" not in {row["name"] for row in conn.execute("PRAGMA table_info(windows)")}:
+        try:
+            conn.execute("ALTER TABLE windows ADD COLUMN part INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc):
+                raise
+            log.info("another process added windows.part first")  # two connections upgrading at once
+        conn.commit()
+    _upgraded.add(str(config.DB_PATH))
 
 
 def _ensure_fts(conn: sqlite3.Connection) -> None:
@@ -218,7 +257,7 @@ def get_episode(conn: sqlite3.Connection, episode_id: str) -> sqlite3.Row | None
 def get_windows(conn: sqlite3.Connection, episode_id: str, lo: int, hi: int) -> list[sqlite3.Row]:
     """Inclusive index range [lo, hi] — used for neighbor expansion around a hit."""
     return conn.execute(
-        'SELECT episode_id, idx, start, "end", text FROM windows '
+        'SELECT episode_id, idx, start, "end", text, part FROM windows '
         "WHERE episode_id=? AND idx BETWEEN ? AND ? ORDER BY idx",
         (episode_id, lo, hi),
     ).fetchall()

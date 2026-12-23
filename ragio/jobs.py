@@ -300,10 +300,15 @@ STEPS: dict[str, Step] = {step.name: step for step in (
           Option("backend", "--backend", "choice", "Backend",
                  "mlx needs Apple Silicon; whispercpp needs whisper.cpp's whisper-cli and its model files",
                  ("faster-whisper", "mlx", "whispercpp")))),
-    Step("update", "Make new transcripts searchable", "Split, then speakers and sound, then index: the next three "
-         "steps in order. What a timer runs.", clashes=("chunk", "context", "index")),
-    Step("chunk", "Split into passages", "Cut new transcripts into the passages that search and answers use. "
-         "Seconds per episode.", clashes=("update",)),
+    Step("update", "Make new transcripts searchable", "Find inserted ads, split, then speakers and sound, then index: "
+         "the next four steps in order. What a timer runs.", clashes=("repeats", "chunk", "context", "index")),
+    Step("repeats", "Find inserted ads", "Compare every transcript with every other for material heard in many episodes, "
+         "and mark what the ad server inserted into the files at download, so search and answers leave it out. Episodes "
+         "whose inserted material changed are split and indexed again. Seconds for the whole archive.",
+         (Option("dry_run", "--dry-run", "bool", "Dry run", "report what it finds without storing it"),),
+         clashes=("update", "chunk", "index")),
+    Step("chunk", "Split into passages", "Cut new transcripts into the passages that search and answers use, leaving "
+         "out what was inserted at download. Seconds per episode.", clashes=("update", "repeats")),
     Step("context", "Speakers and sound", "Find who speaks when, and the music and sounds under the words. "
          "About a twentieth of each episode's length.",
          (LIMIT, Option("suggest_names", "--suggest-names", "bool", "Suggest names",
@@ -314,7 +319,7 @@ STEPS: dict[str, Step] = {step.name: step for step in (
          "(needs Ollama).",
          (Option("summaries", "--summaries", "bool", "Write episode summaries",
                  "also ask the local model for a summary of each episode: minutes each"),),
-         clashes=("update", "context", "summaries")),
+         clashes=("update", "context", "summaries", "repeats")),
 )}
 
 
