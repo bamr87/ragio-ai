@@ -47,7 +47,7 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR8: Provide retrieval-only search grouped by episode, with the same `503` when a dependency is down.
 - FR9: Serve audio clips for a cited range (ffmpeg cut, cached, ≤10 min).
 - FR10: Answer audio-native questions about a clip (≤3 min) through an optional audio model (Qwen2-Audio via OpenAI-compatible endpoint or transformers), from the API and, when one is configured (`GET /api/capabilities`), from words selected in a transcript in the UI.
-- FR11: Measure retrieval hit@1/3/5 against `eval/questions.jsonl`.
+- FR11: Measure retrieval against the golden questions in `eval/questions.jsonl` ([eval/README.md](eval/README.md)): hit@1/3/5, moment@5 (a passage of the expected episode covers the second the answer is said), and both for each kind of question (fact, person, sound, about), with how many questions the maintainer has checked.
 - FR12: Offer a browser UI to browse episodes and timestamped transcripts, ask questions, see sources and play clips. A failed question shows its error in the answer box and can be asked again.
 - FR13: Report pipeline progress (episodes per stage).
 - FR20: Export a timestamped citation for any cited moment as plain text, Markdown, BibTeX or JSON, built only from the show, the episode's title and date, the time range and the public episode page, never from transcript text. `POST /api/ask` returns them as `references` when `cite` names a style and is otherwise unchanged; `python -m ragio ask --cite` prints them; the UI copies a citation, a Markdown citation, or a link that opens the transcript at that second (`#/episode/{id}?t=<seconds>`) ([#26](https://github.com/bamr87/ragio-ai/issues/26)).
@@ -97,7 +97,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [RAGIO-005](features/features.yml) | Hybrid RAG with citations | shipped | [`ragio/rag.py`](ragio/rag.py) · [`DESIGN.md`](DESIGN.md) | FR7, FR8, NFR4, NFR6 |
 | [RAGIO-006](features/features.yml) | Audio clips | shipped | [`ragio/clips.py`](ragio/clips.py) · [`DESIGN.md`](DESIGN.md) | FR9, NFR5 |
 | [RAGIO-007](features/features.yml) | Deep listen | partial | [`ragio/clips.py`](ragio/clips.py) · [`README.md`](README.md) | FR10 |
-| [RAGIO-008](features/features.yml) | Retrieval evaluation | shipped | [`ragio/evaluate.py`](ragio/evaluate.py) · [`DESIGN.md`](DESIGN.md) | FR11 |
+| [RAGIO-008](features/features.yml) | Retrieval evaluation | shipped | [`ragio/evaluate.py`](ragio/evaluate.py) · [`eval/README.md`](eval/README.md) | FR11 |
 | [RAGIO-009](features/features.yml) | Web app | shipped | [`app.py`](app.py) · [`README.md`](README.md) | FR12, FR7, FR8, FR9, FR10, FR13 |
 | [RAGIO-010](features/features.yml) | Full archive indexed at eval hit@5 ≥ 0.85 | planned | [`DESIGN.md`](DESIGN.md) | FR14 |
 | [RAGIO-011](features/features.yml) | Episode routing via the summary collection | planned | [`DESIGN.md`](DESIGN.md) | FR15 |

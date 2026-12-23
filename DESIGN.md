@@ -186,7 +186,7 @@ Storage: audio ~30 GB; transcripts ~1 GB (with word timestamps); Qdrant ~ 200 MB
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 0 | `make pipeline` on 3 episodes; ask one question with correct citations | you can click play on a cited clip and hear the quoted line |
-| 1 | Full archive transcribed + indexed | `ragio status` shows all episodes `indexed`; eval hit@5 ≥ 0.85 on 25 golden questions |
+| 1 | Full archive transcribed + indexed | `ragio status` shows all episodes `indexed`; eval hit@5 ≥ 0.85 on the golden questions, checked by the maintainer |
 | 2 | Episode summary index; "which episodes…" routing (query the parent collection first when the question is about episodes rather than facts) | cross-episode questions list the right episodes |
 | 3 | Deep-listen tool wired to a GPU box or MPS | tone/music questions answered from audio |
 | 4 | Creative propagation modes (§9); knowledge graph of people/themes across episodes | a themed reading list or lesson plan cites ≥3 episodes correctly |
@@ -207,7 +207,7 @@ Guardrail: generation always shows its sources; creative modes remix *understand
 
 ## 10. Evaluation
 
-`eval/questions.jsonl` holds questions with expected episode ids; `python -m ragio eval` prints hit@1/3/5. Tune in this order: hybrid on/off → window size (150/220/300 words) → top-k/neighbors → embedding model (`nomic-embed-text` vs `bge-m3` vs `mxbai-embed-large`). Add LlamaIndex faithfulness/relevancy evaluators once retrieval is stable — retrieval quality dominates answer quality in this domain.
+`eval/questions.jsonl` holds 60 golden questions, 15 each of facts, people, sounds and "which episode is about…", each with the episodes that answer it and the second the answer is said ([eval/README.md](eval/README.md)). `python -m ragio eval` prints hit@1/3/5 and moment@5 (a cited passage covers that second), overall and by kind. The baseline of 2026-12-23, unchecked, is hit@5 0.97 and moment@5 0.93; the questions share their passages' words, so it is likely optimistic. Tune in this order: hybrid on/off → window size (150/220/300 words) → top-k/neighbors → embedding model (`nomic-embed-text` vs `bge-m3` vs `mxbai-embed-large`). Add LlamaIndex faithfulness/relevancy evaluators once retrieval is stable — retrieval quality dominates answer quality in this domain.
 
 ## 11. Risks & mitigations
 
