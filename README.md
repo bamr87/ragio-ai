@@ -260,7 +260,13 @@ All knobs are environment variables with defaults in `ragio/config.py` — chunk
 
 ## Evaluation
 
-Put 20–30 questions with known answers in `eval/questions.jsonl` (`python -m ragio search "…"` shows episode ids), then `python -m ragio eval` prints hit@1/3/5. Re-run after every retrieval change. The file ships with three example questions whose `expect` is the placeholder `REPLACE_WITH_EPISODE_ID`: `eval` skips and counts those rows, and exits with an error until at least one row names a real episode id.
+`eval/questions.jsonl` holds 60 golden questions: facts, people, sounds and "which episode is about…", from 2007 to 2026, each with every episode that answers it and the second the answer is said. [`eval/README.md`](eval/README.md) says how they were drafted, how to check one, and the baseline. `python -m ragio eval` prints hit@1/3/5, moment@5 (a cited passage plays the answer) and the same for each kind, with how many questions the maintainer has checked. Re-run it after every retrieval change. A row whose `expect` is still the placeholder `REPLACE_WITH_EPISODE_ID` is skipped and counted.
+
+| On 2026-12-23, unchecked | hit@1 | hit@3 | hit@5 | moment@5 |
+| --- | --- | --- | --- | --- |
+| 60 questions | 0.82 | 0.95 | 0.97 | 0.93 |
+
+The questions share many of their passages' words, so these scores are likely higher than for a reader's own wording (see [`eval/README.md`](eval/README.md#baseline)).
 
 ## A note on the audio-native model
 
@@ -293,7 +299,7 @@ static/index.html     the UI's page: header, player bar, shortcuts dialog
 static/app.css        its stylesheet: one token block (light and dark), then components
 static/app.js         the shell: routes #/ask, #/search, #/episodes, #/episode/<id>
 static/js/            one module per view, the player, and core.js (pure logic, unit-tested)
-eval/questions.jsonl  your golden questions
+eval/questions.jsonl  the golden questions (eval/README.md)
 tests/                offline tests (python -m pytest -q; no Qdrant, Ollama or corpus needed)
 tests/ui/             the UI's logic tests (node --test, run from pytest by tests/test_ui.py)
 docs/                 constitution, ADRs, amendments; docs/README.md indexes every document
