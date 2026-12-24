@@ -22,3 +22,4 @@ This directory records decisions for ragio-ai that are hard to reverse: the stac
 | 0004 | [Record every pipeline run in SQLite, and let the page start and stop steps](0004-run-pipeline-steps-from-the-page.md) | proposed |
 | 0005 | [Transcribe on a GPU with whisper.cpp, large-v3-turbo by default](0005-transcribe-on-a-gpu-with-whisper-cpp.md) | proposed |
 | 0006 | [Find what was inserted at download by repetition, and leave it out of search](0006-leave-inserted-material-out-of-search.md) | proposed |
+| 0007 | [Route questions to episodes by their summaries, off until it scores as well](0007-route-questions-by-episode-summaries.md) | proposed |

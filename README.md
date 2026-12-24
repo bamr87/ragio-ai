@@ -54,7 +54,7 @@ python -m ragio context           # optional: who is speaking, music and sounds 
 python -m ragio repeats           # what the ad server inserted at download, left out of search (see below)
 python -m ragio chunk
 python -m ragio index
-python -m ragio index --summaries # optional parent index (needs the LLM)
+python -m ragio index --summaries # optional: one summary per episode, for routing (needs the LLM)
 
 # 3. serve
 make serve                        # http://localhost:8000
@@ -184,7 +184,7 @@ Qdrant point ids are `uuid5(episode_id:idx)`, so re-indexing an episode upserts 
 
 1. Hybrid search (dense + BM25) → top-8 windows
 2. Expand each hit ±1 window from SQLite; merge overlapping ranges within an episode, up to 10 minutes per passage so each one plays as a single clip, never across material inserted at download
-3. Group by episode, rank by best score
+3. Group by episode, rank by best score. With `RAGIO_ROUTING=fuse`, the episode summaries also name 8 candidate episodes, their best passages join the hits, and episodes are ranked by both orders fused; `filter` searches only those episodes' passages. Routing is off by default: on the golden set it lifts "which episode is about…" questions and costs the others ([ADR 0007](docs/adr/0007-route-questions-by-episode-summaries.md))
 4. Prompt with labelled evidence `[E3] Title (date) @ 12:04–14:31` and ask the LLM to cite labels
 5. Return answer + sources, each with `clip_url` → `/api/clip?ep=…&start=…&end=…` (ffmpeg, cached)
 
@@ -213,6 +213,8 @@ Radiolab has ~700+ episodes averaging ~45 min ⇒ roughly **500–600 hours of a
 | whisper.cpp large-v3, Vulkan | AMD RX 9070 XT | ~9× (measured) | ~2.5 days |
 | `faster-whisper` large-v3 int8 | 16-core desktop CPU, 4 threads | ~4.5× (measured) | ~5 days |
 | `faster-whisper` medium.en int8 | CPU only | ~1–2× | weeks — use `--limit` and let it run |
+
+Episode summaries (`index --summaries`) took 1.4 hours for 668 episodes with `qwen2.5:14b` on the RX 9070 XT, 7 s each at the median.
 
 On that 16-core CPU, more threads or more copies at once added little: three copies side by side got through about 1.5 times what one did, not three times, most likely because they share the memory bus. A GPU, not more CPU, is the way to go faster.
 
@@ -256,7 +258,7 @@ Each flag requeues only its own stage's failures. The transcript cache in `data/
 
 ## Configuration
 
-All knobs are environment variables with defaults in `ragio/config.py` — chunk size, top-k, hybrid on/off, model names, collection names, audio backend, and whether the page may start steps (`RAGIO_JOBS`). See `.env.example`; the Pipeline view lists every setting in effect and whether it is set or the default.
+All knobs are environment variables with defaults in `ragio/config.py` — chunk size, top-k, hybrid on/off, episode routing (`RAGIO_ROUTING`), model names, collection names, audio backend, and whether the page may start steps (`RAGIO_JOBS`). See `.env.example`; the Pipeline view lists every setting in effect and whether it is set or the default.
 
 ## Evaluation
 
@@ -265,6 +267,8 @@ All knobs are environment variables with defaults in `ragio/config.py` — chunk
 | On 2026-12-23, unchecked | hit@1 | hit@3 | hit@5 | moment@5 |
 | --- | --- | --- | --- | --- |
 | 60 questions | 0.82 | 0.95 | 0.97 | 0.93 |
+| with `RAGIO_ROUTING=fuse` | 0.80 | 0.93 | 0.97 | 0.93 |
+| with `RAGIO_ROUTING=filter` | 0.77 | 0.87 | 0.88 | 0.82 |
 
 The questions share many of their passages' words, so these scores are likely higher than for a reader's own wording (see [`eval/README.md`](eval/README.md#baseline)).
 
