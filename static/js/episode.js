@@ -17,7 +17,7 @@
 // heard, set apart under a heading that says so and why: search and answers leave it out.
 
 import {
-  citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, insertedParts, safeUrl, segmentAt, spanText, spansIn, speakerOf,
+  buildHash, citeQuote, findInSegments, fmtDuration, fmtTime, highlightParts, insertedParts, safeUrl, segmentAt, seriesOf, spanText, spansIn, speakerOf,
   voiceEvidence, voiceName, voiceSlots, wordAt, wordFrom, wordTo,
 } from './core.js';
 import { momentUrl } from './components.js';
@@ -25,6 +25,7 @@ import { openListen } from './listen.js';
 import { save } from './notebook.js';
 import { cueMoment, getTranscript, playMoment, playerState } from './player.js';
 import { score, voiceMark } from './score.js';
+import { tagEditor } from './tags.js';
 import { capabilities, copyText, failure, fill, h, icon, notice, prose, spinner, statusBadge, statusHint, store } from './ui.js';
 
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ']);
@@ -87,12 +88,15 @@ export function render(main, { id, params, ready, restoring }) {
     segments = doc.paragraphs.flatMap((p) => p.segments);
     document.title = `${ep.title} · Ragio-Lab`;
     const page = safeUrl(ep.page_url);
+    const series = seriesOf(ep.title);
     const head = h('header', { class: 'episode-head' },
       h('h1', {}, ep.title),
       h('p', { class: 'meta episode-meta' },
         [ep.published, fmtDuration(ep.duration_sec), doc.words ? `${doc.words.toLocaleString()} words` : '']
           .filter(Boolean).join(' · '), ' ', statusBadge(ep.status),
-        page ? h('a', { class: 'text-button', href: page, target: '_blank', rel: 'noopener noreferrer' }, 'Episode page', icon('external')) : null));
+        series ? h('a', { class: 'text-button', href: buildHash('episodes', '', { series }) }, `More of ${series}`) : null,
+        page ? h('a', { class: 'text-button', href: page, target: '_blank', rel: 'noopener noreferrer' }, 'Episode page', icon('external')) : null),
+      h('div', { class: 'episode-own-tags' }, h('span', { class: 'meta' }, icon('tag'), 'Your tags'), tagEditor(ep)));
 
     if (!segments.length) {
       fill(body, head, notice('No transcript yet',
@@ -114,12 +118,18 @@ export function render(main, { id, params, ready, restoring }) {
       h('span', { class: 'meta downloads' }, icon('download'), 'Transcript', download('txt', 'Text'), download('vtt', 'WebVTT'), download('srt', 'SRT')),
       h('p', { class: 'meta hint' }, 'Select words in the transcript to quote them with a citation, save them to your notebook, or ask about the sound.'));
 
-    const about = (ep.description || ep.summary) ? h('details', { class: 'about' },
+    // Each theme and person links to the episodes that share it.
+    const told = ep.about || {};
+    const links = (label, key, values = []) => (values.length ? h('p', { class: 'facet-line' }, h('span', { class: 'meta facet-name' }, label),
+      values.map((value) => h('a', { class: 'facet-value', href: buildHash('episodes', '', { [key]: value }),
+        title: `Every episode with ${value}` }, value))) : null);
+    const about = (ep.description || told.summary) ? h('details', { class: 'about' },
       h('summary', {}, 'About this episode'),
       ep.description ? h('p', {}, ep.description) : null,
-      ep.summary ? h('div', { class: 'ai-summary' },
+      told.summary ? h('div', { class: 'ai-summary' },
         h('p', { class: 'meta' }, 'Summary written by the local model from the transcript'),
-        h('p', {}, ep.summary)) : null) : null;
+        h('p', {}, told.summary),
+        links('Themes', 'theme', told.themes), links('People', 'person', told.people)) : null) : null;
 
     tools.find = h('input', { id: 'find-input', type: 'search', autocomplete: 'off', placeholder: 'Find in this transcript',
       oninput: () => find(tools.find.value),

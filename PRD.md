@@ -8,7 +8,7 @@ Ragio-Lab makes the entire Radiolab archive (~700+ episodes, ~500–600 hours of
 
 | Area | Status |
 | --- | --- |
-| In scope (shipped) | RSS catalog, MP3 download, local Whisper transcription, windowing, hybrid Qdrant index, episode summaries, cited RAG answers (CLI + API + SSE), clips, deep listen, retrieval eval, a web UI to ask, search, browse and read along with the audio, exact-word transcript search, speakers and sound beside the words, citation export, health/readiness/version probes |
+| In scope (shipped) | RSS catalog, MP3 download, local Whisper transcription, windowing, hybrid Qdrant index, episode summaries, cited RAG answers (CLI + API + SSE), clips, deep listen, retrieval eval, a web UI to ask, search, browse and read along with the audio, an episode list to filter, group and tag, exact-word transcript search, speakers and sound beside the words, citation export, health/readiness/version probes |
 | Planned | Episode-level routing, creative propagation modes, knowledge graph (DESIGN.md § 8–9) |
 | Out of scope | Multi-user auth, cloud deployment, redistributing audio, clips or transcripts |
 
@@ -58,6 +58,7 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 - FR25: Record what overlays the words at each second: music and its instruments, sounds, phone-quality audio, sponsor messages and credits. Show speakers and overlays in the transcript, on an overview of the whole episode and in the player; include them in the transcript downloads, the embedded text, the index payload, the prompt and the sources. An episode without them works as before.
 - FR26: Show the pipeline in the UI: episodes per stage, how many wait for each step, the transcription speed and when the downloaded episodes will be transcribed, the runs in progress wherever they were started (a terminal, a timer or the page) with episodes done of total, the episode being worked on, speed, time left and output, the recent runs with how they ended, and the settings the steps run with. Every step records its runs in SQLite as it goes (`GET /api/pipeline`; `python -m ragio status` lists the runs in progress).
 - FR27: Start any pipeline step from the UI with the options its command takes, showing the command it runs, and stop a step the page started. One run of a step at a time; `index` and `context` wait for each other; a transcription the page cannot see blocks another. Only a page opened at localhost may start or stop a step, and `RAGIO_JOBS=0` turns it off (`POST /api/jobs`, `POST /api/jobs/{id}/stop`, `GET /api/jobs/{id}/log`; `python -m ragio update` runs repeats, chunk, context and index in turn).
+- FR29: Let the reader search, filter, sort, group and tag the episode list. Search covers titles, summaries, themes, people, sounds and the reader's tags; filters are pipeline stage, years, length, series (the title before its colon), a summary or speakers and sound, and any number of themes, people (named in the summary, or a voice named in the episode), sounds heard and tags, each choice counting the episodes it leaves; groups are by year, series, length, stage, theme, person, sound or tag. Themes and people link from an episode's page to the episodes that share them. Tags are added to one episode or to every episode shown, renamed and deleted, kept in the browser only and exported and imported as JSON. The whole state is in the URL (`GET /api/episodes`).
 - FR28: Find the material heard in many episodes, and tell what the feed's ad server inserted into the files at download from what recurs in the show as produced (credits, underwriting, its ident): by when the episodes that share it were published, and by the ad slot around it. Each span keeps the rule that decided it, how many episodes share it and their years (`python -m ragio repeats`, `--dry-run` to only report). Inserted material is left out of the retrieval windows, so search by meaning, exact-word search and answers never return it, and neither a passage nor its clip spans it; the transcript keeps it, set apart and labelled, and its JSON lists every span. An episode whose inserted material changes goes back to be split and indexed again ([ADR 0006](docs/adr/0006-leave-inserted-material-out-of-search.md)).
 
 ### Roadmap (planned)
@@ -116,6 +117,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [RAGIO-024](features/features.yml) | Pipeline view and runs | shipped | [`static/js/pipeline.js`](static/js/pipeline.js) · [`docs/adr/0004-run-pipeline-steps-from-the-page.md`](docs/adr/0004-run-pipeline-steps-from-the-page.md) | FR26, FR27, FR13, NFR2 |
 | [RAGIO-025](features/features.yml) | Transcription on a GPU with whisper.cpp | shipped | [`ragio/transcribe.py`](ragio/transcribe.py) · [`docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md`](docs/adr/0005-transcribe-on-a-gpu-with-whisper-cpp.md) | FR3, NFR1 |
 | [RAGIO-026](features/features.yml) | Inserted ads left out of search | shipped | [`ragio/repeats.py`](ragio/repeats.py) · [`docs/adr/0006-leave-inserted-material-out-of-search.md`](docs/adr/0006-leave-inserted-material-out-of-search.md) | FR28, FR4, FR5, FR23 |
+| [RAGIO-027](features/features.yml) | Browse and tag the episodes | shipped | [`static/js/episodes.js`](static/js/episodes.js) · [`README.md`](README.md) | FR29, FR12, FR6, FR25 |
 
 **Requirement → feature trace**
 
@@ -129,7 +131,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | NFR1 | RAGIO-002, RAGIO-021, RAGIO-025 |
 | FR4 | RAGIO-003, RAGIO-026 |
 | FR5 | RAGIO-004, RAGIO-026 |
-| FR6 | RAGIO-004 |
+| FR6 | RAGIO-004, RAGIO-027 |
 | FR7 | RAGIO-005, RAGIO-009 |
 | FR8 | RAGIO-005, RAGIO-009 |
 | NFR4 | RAGIO-005 |
@@ -138,7 +140,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | NFR5 | RAGIO-006 |
 | FR10 | RAGIO-007, RAGIO-009 |
 | FR11 | RAGIO-008 |
-| FR12 | RAGIO-009, RAGIO-020, RAGIO-023 |
+| FR12 | RAGIO-009, RAGIO-020, RAGIO-023, RAGIO-027 |
 | FR14 | RAGIO-010 |
 | FR15 | RAGIO-011 |
 | FR16 | RAGIO-012 |
@@ -152,8 +154,9 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | FR22 | RAGIO-020 |
 | FR23 | RAGIO-021, RAGIO-026 |
 | FR24 | RAGIO-022 |
-| FR25 | RAGIO-023 |
+| FR25 | RAGIO-023, RAGIO-027 |
 | FR26 | RAGIO-024 |
 | FR27 | RAGIO-024 |
 | FR28 | RAGIO-026 |
+| FR29 | RAGIO-027 |
 <!-- features:end -->
