@@ -70,10 +70,12 @@ make serve                        # http://localhost:8000
 | --- | --- |
 | **Ask** | Streams an answer written only from retrieved passages. Each citation is a button that plays its source; each source can be played, read in its transcript, or copied as a citation. The answer stays while you visit a transcript. |
 | **Search** | *Exact words* finds every passage where the words were said, as you type, with passages per year as a timeline that filters. *By meaning* finds passages about them. Every hit starts at the second it was said. |
-| **Episodes** | The catalog and how far the pipeline has taken each episode, filtered by title or stage. A failed episode shows its error. |
-| **An episode** | Its transcript, read while its own audio plays: the line being spoken is marked and kept in view, and where Whisper timed the words, the word too; a click plays from the word under it. Select words to copy them as a timed quotation, save them, or, with an audio model configured, ask about the sound. Download the transcript as text, WebVTT or SRT. |
+| **Episodes** | The catalog and how far the pipeline has taken each episode. Search titles, summaries, themes, people, sounds and your tags; narrow by stage, years, length, series, theme, person, sound heard or tag, each with how many episodes have it; sort by date, title or length; group by year, series, length, stage, theme, person, sound or tag; show each episode's summary with its themes and people, one click from filtering by them. Tag episodes one at a time or all those shown; your tags stay in this browser, and leave and come back as JSON. The whole view is in the URL. A failed episode shows its error. |
+| **An episode** | Its transcript, read while its own audio plays: the line being spoken is marked and kept in view, and where Whisper timed the words, the word too; a click plays from the word under it. Select words to copy them as a timed quotation, save them, or, with an audio model configured, ask about the sound. Download the transcript as text, WebVTT or SRT. Your tags sit under its title, and its summary's themes and people, and its series, link to the episodes that share them. |
 | **Notebook** | Moments saved from answers, hits, selections or the player (`s`), each with your note. Reorder, play, export as Markdown, BibTeX or JSON, import JSON. Kept in this browser only. |
 | **Pipeline** | Where the archive stands: episodes per stage, the transcription speed and when it will be done, every run in progress (from a terminal, a timer or this page) with the episode it is on and the time left, the recent runs, and the settings. Start any step with its options, see the command it runs, and stop a step started here. |
+
+![The Episodes view on an invented catalog: filtered by a theme, with summaries shown and the themes and people of the episodes shown offered as filters](docs/assets/ui/episodes--desktop.png)
 
 ![An episode page: the transcript follows the audio, and a found phrase is marked](docs/assets/ui/transcript--desktop.png)
 
@@ -291,6 +293,7 @@ ragio/chunk.py        segments → windows, without inserted material
 ragio/index.py        LlamaIndex + Qdrant (segments + episode summaries)
 ragio/rag.py          retrieve / expand / prompt / answer
 ragio/textsearch.py   exact-word search over the transcripts (SQLite FTS5)
+ragio/browse.py       the Episodes view's catalog: summaries read into themes and people, named voices, sounds
 ragio/transcript.py   a transcript as paragraphs, plain text, WebVTT or SRT
 ragio/cite.py         citations: text, Markdown, BibTeX, JSON
 ragio/clips.py        ffmpeg clips + audio-native "deep listen"

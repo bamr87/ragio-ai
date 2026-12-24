@@ -98,7 +98,8 @@ class TranscriptApiTests(TranscriptTestCase):
         self.assertEqual(doc["episode"], {
             "id": "ep-placebo", "title": "Placebo", "published": "2007-05-18", "duration_sec": 38,
             "page_url": "https://example.org/placebo", "status": "indexed", "error": None,
-            "description": "About sugar pills.", "summary": "A summary.", "has_audio": True})
+            "description": "About sugar pills.", "summary": "A summary.", "has_audio": True,
+            "about": {"summary": "A summary.", "themes": [], "people": []}})
         self.assertEqual((doc["segments"], doc["words"]), (8, 47))
         # the six-second pause before 0:30 splits the episode in two paragraphs
         self.assertEqual([(p["start"], p["end"], p["start_hms"]) for p in doc["paragraphs"]],

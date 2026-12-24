@@ -393,6 +393,271 @@ export function statusCounts(episodes) {
   return counts;
 }
 
+// --- the episode list: search, filters, sorting, groups and the reader's tags (#/episodes) ---------
+
+export const SORTS = { new: 'Newest first', old: 'Oldest first', title: 'Title, A to Z', long: 'Longest first', short: 'Shortest first' };
+export const GROUPS = { none: 'Nothing', year: 'Year', series: 'Series', length: 'Length', status: 'Pipeline stage',
+  theme: 'Theme', person: 'Person', sound: 'Sound heard', tag: 'Your tags' };
+export const LENGTHS = [
+  { key: 'short', label: 'Under 20 min', below: 1200 },
+  { key: 'mid', label: '20 to 40 min', below: 2400 },
+  { key: 'full', label: '40 to 60 min', below: 3600 },
+  { key: 'long', label: 'Over an hour', below: Infinity },
+];
+export const HAS = { context: 'Speakers and sound', summary: 'A summary', tagged: 'One of your tags', untagged: 'None of your tags' };
+/** The filters an episode can match several values of; every value chosen must match. */
+export const FACETS = { theme: 'Theme', person: 'Person', sound: 'Sound', tag: 'Tag' };
+const NONE = { theme: 'No themes', person: 'No one named', sound: 'No sounds found', tag: 'Not tagged' };
+const LIST_SEP = '|';  // between values in the URL: sound labels can hold a comma ("Chewing, mastication")
+export const TAG_MAX = 40;
+
+const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+/** For comparing words: lower case, without accents. */
+export const fold = (text) => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** "More Perfect: Cruel and Unusual" → "More Perfect": the part of a title before its colon. */
+export function seriesOf(title) {
+  const m = /^([^:]{2,40}):\s/.exec(String(title || ''));
+  return m ? m[1].trim() : '';
+}
+
+export function yearOf(ep) {
+  const year = Number(String(ep.published || '').slice(0, 4));
+  return Number.isInteger(year) && year > 0 ? year : null;
+}
+
+/** One of LENGTHS' keys, or '' when the length is unknown. */
+export function lengthOf(seconds) {
+  return seconds > 0 ? LENGTHS.find((length) => seconds < length.below).key : '';
+}
+
+/** The voices named in the episode first, then the people its summary names, each once. */
+export function peopleOf(ep) {
+  const seen = new Map();
+  for (const name of [...(ep.voices || []), ...(ep.people || [])]) if (!seen.has(fold(name))) seen.set(fold(name), name);
+  return [...seen.values()];
+}
+
+/** An episode's values for one of FACETS. `tags` is the reader's {episode id: [tag]}. */
+export function valuesOf(ep, facet, tags = {}) {
+  if (facet === 'theme') return ep.themes || [];
+  if (facet === 'person') return peopleOf(ep);
+  if (facet === 'sound') return ep.sounds || [];
+  if (facet === 'tag') return tags[ep.id] || [];
+  return [];
+}
+
+/** The list's state from its URL, with anything unknown dropped. */
+export function browseState(params) {
+  const get = (key) => (params.get(key) || '').trim();
+  const list = (key) => [...new Set(get(key).split(LIST_SEP).map((value) => value.trim()).filter(Boolean))];
+  const year = (key) => (/^\d{4}$/.test(get(key)) ? Number(get(key)) : null);
+  return {
+    q: params.get('q') || '',
+    status: STATUSES.includes(get('status')) ? get('status') : '',
+    from: year('from'), to: year('to'),
+    length: LENGTHS.some((length) => length.key === get('length')) ? get('length') : '',
+    series: get('series'),
+    has: own(HAS, get('has')) ? get('has') : '',
+    ...Object.fromEntries(Object.keys(FACETS).map((facet) => [facet, list(facet)])),
+    sort: own(SORTS, get('sort')) ? get('sort') : 'new',
+    group: own(GROUPS, get('group')) ? get('group') : 'none',
+    detail: get('detail') === '1',
+  };
+}
+
+/** The reverse, for buildHash: defaults are left out, so the plain list has a plain URL. */
+export function browseParams(state) {
+  return {
+    q: state.q.trim(), status: state.status, from: state.from ?? '', to: state.to ?? '', length: state.length,
+    series: state.series, has: state.has,
+    ...Object.fromEntries(Object.keys(FACETS).map((facet) => [facet, state[facet].join(LIST_SEP)])),
+    sort: state.sort === 'new' ? '' : state.sort, group: state.group === 'none' ? '' : state.group, detail: state.detail ? '1' : '',
+  };
+}
+
+const haystacks = new WeakMap();
+/** Every word of the query is in the title, the summary, a theme, a person, a sound or a tag. */
+export function matchesText(ep, query, tags = {}) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  if (!haystacks.has(ep)) {
+    haystacks.set(ep, fold([ep.title, ep.summary, ...(ep.themes || []), ...peopleOf(ep), ...(ep.sounds || [])].join('\n')));
+  }
+  const text = `${haystacks.get(ep)}\n${fold((tags[ep.id] || []).join('\n'))}`;
+  return words.every((word) => text.includes(word));
+}
+
+/** The episodes that pass every filter of `state`, in the order given. */
+export function filterEpisodes(episodes, state, tags = {}) {
+  const chosen = Object.keys(FACETS).filter((facet) => state[facet].length)
+    .map((facet) => [facet, state[facet].map(fold)]);
+  return episodes.filter((ep) => {
+    const year = yearOf(ep);
+    const tagged = (tags[ep.id] || []).length > 0;
+    if ((state.status && ep.status !== state.status)
+      || ((state.from || state.to) && year === null)  // null <= 2016 is true in JavaScript
+      || (state.from && year < state.from) || (state.to && year > state.to)
+      || (state.length && lengthOf(ep.duration_sec) !== state.length)
+      || (state.series && seriesOf(ep.title) !== state.series)
+      || (state.has === 'context' && !ep.has_context) || (state.has === 'summary' && !ep.summary)
+      || (state.has === 'tagged' && !tagged) || (state.has === 'untagged' && tagged)) return false;
+    for (const [facet, wanted] of chosen) {
+      const values = new Set(valuesOf(ep, facet, tags).map(fold));
+      if (!wanted.every((value) => values.has(value))) return false;
+    }
+    return matchesText(ep, state.q, tags);
+  });
+}
+
+/** A sorted copy. Undated and unknown lengths go last; ties go newest first. */
+export function sortEpisodes(episodes, sort) {
+  const date = (ep) => ep.published || '';
+  const length = (ep) => (ep.duration_sec > 0 ? ep.duration_sec : null);
+  const last = (a, b, compare) => (a === null || a === '' ? (b === null || b === '' ? 0 : 1) : b === null || b === '' ? -1 : compare());
+  const compare = {
+    new: (a, b) => date(b).localeCompare(date(a)),
+    old: (a, b) => last(date(a), date(b), () => date(a).localeCompare(date(b))),
+    title: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }),
+    long: (a, b) => last(length(a), length(b), () => length(b) - length(a)),
+    short: (a, b) => last(length(a), length(b), () => length(a) - length(b)),
+  }[sort] || ((a, b) => date(b).localeCompare(date(a)));
+  return [...episodes].sort((a, b) => compare(a, b) || date(b).localeCompare(date(a)) || String(a.id).localeCompare(String(b.id)));
+}
+
+/**
+ * [{key, label, episodes}] in reading order, each group's episodes in the order given. Under a
+ * facet an episode is in a group for each of its values, and the episodes with none come last.
+ */
+export function groupEpisodes(episodes, by, { sort = 'new', tags = {} } = {}) {
+  if (!by || by === 'none') return [{ key: '', label: '', episodes }];
+  const groups = new Map();
+  const put = (key, label, ep) => {
+    if (!groups.has(key)) groups.set(key, { key, label, episodes: [] });
+    const group = groups.get(key);
+    if (group.episodes.at(-1) !== ep) group.episodes.push(ep);  // "José" and "Jose" are one value
+  };
+  for (const ep of episodes) {
+    if (by === 'year') { const year = yearOf(ep); put(year ? String(year) : '', year ? String(year) : 'No date', ep); }
+    else if (by === 'series') { const series = seriesOf(ep.title); put(series, series || 'Not in a series', ep); }
+    else if (by === 'length') {
+      const length = lengthOf(ep.duration_sec);
+      put(length, length ? LENGTHS.find((x) => x.key === length).label : 'Length unknown', ep);
+    } else if (by === 'status') put(ep.status || '', ep.status || 'Unknown', ep);
+    else {
+      const values = valuesOf(ep, by, tags);
+      if (!values.length) put('', NONE[by] || 'None', ep);
+      for (const value of values) put(fold(value), value, ep);
+    }
+  }
+  const named = [...groups.values()].filter((group) => group.key !== '');
+  const order = {
+    year: (a, b) => (sort === 'old' ? a.key - b.key : b.key - a.key),
+    length: (a, b) => LENGTHS.findIndex((x) => x.key === a.key) - LENGTHS.findIndex((x) => x.key === b.key),
+    status: (a, b) => STATUSES.indexOf(a.key) - STATUSES.indexOf(b.key),
+  }[by] || ((a, b) => b.episodes.length - a.episodes.length || a.label.localeCompare(b.label));
+  return [...named.sort(order), ...(groups.has('') ? [groups.get('')] : [])];
+}
+
+/** [{value, n}] for one of FACETS over these episodes, the most common first. */
+export function facetCounts(episodes, facet, tags = {}) {
+  const counts = new Map();
+  for (const ep of episodes) {
+    for (const value of valuesOf(ep, facet, tags)) {
+      const entry = counts.get(fold(value));
+      if (entry) entry.n += 1;
+      else counts.set(fold(value), { value, n: 1 });
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.n - a.n || a.value.localeCompare(b.value));
+}
+
+/** [{value, n}] of one value per episode (its series, its length), the most common first. */
+export function countBy(episodes, keyOf) {
+  const counts = new Map();
+  for (const ep of episodes) {
+    const key = keyOf(ep);
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts].map(([value, n]) => ({ value, n })).sort((a, b) => b.n - a.n || a.value.localeCompare(b.value));
+}
+
+/** A tag as typed, tidied: one line without "|", at most TAG_MAX characters; '' if nothing is left. */
+export function cleanTag(text) {
+  return String(text ?? '').replace(/[|\s]+/g, ' ').trim().slice(0, TAG_MAX).trim();
+}
+
+/** "memory, to hear again" → ["memory", "to hear again"]: commas separate tags. */
+export function parseTags(text) {
+  const out = new Map();
+  for (const part of String(text ?? '').split(',')) {
+    const tag = cleanTag(part);
+    if (tag && !out.has(fold(tag))) out.set(fold(tag), tag);
+  }
+  return [...out.values()];
+}
+
+/** The reader's tags as stored, checked: {episode id: [tag]}, with anything else dropped. */
+export function tagMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [id, list] of Object.entries(raw)) {
+    if (!id || !Array.isArray(list)) continue;
+    const tags = parseTags(list.filter((tag) => typeof tag === 'string').map((tag) => tag.replace(/,/g, ' ')).join(','));
+    if (tags.length) out[id] = tags.slice(0, 50);
+  }
+  return out;
+}
+
+/** A copy of `map` with `tag` on each of `ids`. */
+export function withTag(map, ids, tag) {
+  const clean = cleanTag(String(tag ?? '').replace(/,/g, ' '));
+  if (!clean) return map;
+  const out = { ...map };
+  for (const id of ids) {
+    const have = out[id] || [];
+    if (!have.some((x) => fold(x) === fold(clean))) out[id] = [...have, clean];
+  }
+  return out;
+}
+
+/** A copy of `map` without `tag` on any of `ids`. */
+export function withoutTag(map, ids, tag) {
+  const out = { ...map };
+  for (const id of ids) {
+    if (!out[id]) continue;
+    const kept = out[id].filter((x) => fold(x) !== fold(tag));
+    if (kept.length) out[id] = kept;
+    else delete out[id];
+  }
+  return out;
+}
+
+/** A copy of `map` with every `from` tag called `to` instead (joined with a `to` already there). */
+export function renamedTag(map, from, to) {
+  const ids = Object.keys(map).filter((id) => map[id].some((x) => fold(x) === fold(from)));
+  return withTag(withoutTag(map, ids, from), ids, to);
+}
+
+/** [{value, n}] of the reader's tags, the most used first. */
+export function tagCounts(map) {
+  return countBy(Object.values(map).flat().map((value) => ({ value })), (entry) => entry.value);
+}
+
+/** The tags of an export ({schema, tags} or a bare map) added to `map`: [the new map, how many were new]. */
+export function mergedTags(map, data) {
+  const incoming = tagMap(data && typeof data === 'object' && 'tags' in data ? data.tags : data);
+  let out = map, added = 0;
+  for (const [id, tags] of Object.entries(incoming)) {
+    for (const tag of tags) {
+      const before = (out[id] || []).length;
+      out = withTag(out, [id], tag);
+      added += (out[id] || []).length - before;
+    }
+  }
+  return [out, added];
+}
+
 // --- pipeline -------------------------------------------------------------------------------------
 
 /** A span of time, roughly: 45 → "45 s", 600 → "10 min", 9000 → "2 h 30 min", 300000 → "3 d 11 h". */

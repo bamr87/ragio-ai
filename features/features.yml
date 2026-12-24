@@ -94,7 +94,7 @@ features:
     tags: [eval]
   - id: RAGIO-009
     title: Web app
-    description: FastAPI app and a single-page UI with five views. Ask streams an answer whose citations play their source; Search finds passages by exact words or by meaning; Episodes lists the catalog with pipeline progress; an episode page is its transcript; the Notebook keeps saved moments. One player follows you between views. Light and dark, keyboard shortcuts, and a header that says whether the vector stack is up. A failed question shows its error and can be asked again.
+    description: FastAPI app and a single-page UI with five views. Ask streams an answer whose citations play their source; Search finds passages by exact words or by meaning; Episodes lists the catalog with pipeline progress, to search, filter, group and tag (RAGIO-027); an episode page is its transcript; the Notebook keeps saved moments. One player follows you between views. Light and dark, keyboard shortcuts, and a header that says whether the vector stack is up. A failed question shows its error and can be asked again.
     implemented: true
     status: shipped
     surface: ui
@@ -298,3 +298,17 @@ features:
       date: 2026-12-22
       by: agent
     tags: [retrieval, transcripts, sponsors]
+  - id: RAGIO-027
+    title: Browse and tag the episodes
+    description: The Episodes view searches titles, summaries, themes, people, sounds and the reader's tags; filters by stage, years, length, series, summary or speakers and sound, and any number of themes, people, sounds and tags, each choice counted; sorts by date, title or length; and groups by year, series, length, stage, theme, person, sound or tag, with the themes and people common among the episodes shown offered as filters. Rows can show each summary with its themes, people and sounds as filters. Tags go on one episode (on its row or its page) or on every episode shown, with Undo, are renamed and deleted, and stay in the browser, exported and imported as JSON. An episode's page links its themes, people and series to the episodes that share them. The whole state is in the URL.
+    implemented: true
+    status: shipped
+    surface: ui
+    link: static/js/episodes.js
+    docs: README.md
+    prd: [FR29, FR12, FR6, FR25]
+    tests: [tests/test_browse.py, tests/ui/core.test.mjs]
+    verified:
+      date: 2026-12-23
+      by: agent
+    tags: [ui, episodes, tags]
