@@ -44,6 +44,8 @@ SETTINGS = (
     ("Answers", "Passages by meaning", "RAGIO_TOP_K", "TOP_K"),
     ("Answers", "Passages by words", "RAGIO_SPARSE_TOP_K", "SPARSE_TOP_K"),
     ("Answers", "Neighbours added", "RAGIO_NEIGHBORS", "NEIGHBOR_WINDOWS"),
+    ("Answers", "Episode routing", "RAGIO_ROUTING", "ROUTING"),
+    ("Answers", "Episodes routed to", "RAGIO_ROUTE_EPISODES", "ROUTE_EPISODES"),
     ("Deep listen", "Backend", "RAGIO_AUDIO_BACKEND", "AUDIO_LLM_BACKEND"),
     ("Deep listen", "Endpoint", "RAGIO_AUDIO_URL", "AUDIO_LLM_URL"),
     ("Deep listen", "Model", "RAGIO_AUDIO_MODEL", "AUDIO_LLM_MODEL"),

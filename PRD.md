@@ -9,7 +9,7 @@ Ragio-Lab makes the entire Radiolab archive (~700+ episodes, ~500–600 hours of
 | Area | Status |
 | --- | --- |
 | In scope (shipped) | RSS catalog, MP3 download, local Whisper transcription, windowing, hybrid Qdrant index, episode summaries, cited RAG answers (CLI + API + SSE), clips, deep listen, retrieval eval, a web UI to ask, search, browse and read along with the audio, exact-word transcript search, speakers and sound beside the words, citation export, health/readiness/version probes |
-| Planned | Episode-level routing, creative propagation modes, knowledge graph (DESIGN.md § 8–9) |
+| Planned | Episode routing on by default (built behind `RAGIO_ROUTING`, off until it scores as well as without), creative propagation modes, knowledge graph (DESIGN.md § 8–9) |
 | Out of scope | Multi-user auth, cloud deployment, redistributing audio, clips or transcripts |
 
 
@@ -63,7 +63,7 @@ One researcher running the whole stack on a single machine (Apple Silicon Mac or
 ### Roadmap (planned)
 
 - FR14: Phase 1: index the full archive and reach eval hit@5 ≥ 0.85 on eval/questions.jsonl
-- FR15: Phase 2: route questions to candidate episodes via the summary collection before chunk retrieval
+- FR15: Phase 2: route questions to candidate episodes via the summary collection before chunk retrieval. Built behind `RAGIO_ROUTING` (`fuse` or `filter`), off by default until the eval scores at least as well with it as without ([ADR 0007](docs/adr/0007-route-questions-by-episode-summaries.md)).
 - FR16: Phase 3: GPU deep-listen mode re-transcribing cited ranges with a larger Whisper model
 - FR17: Phase 4: creative modes and an episode/people/themes knowledge graph
 - FR19: Export pipeline metrics and traces over OTLP to bamr87/fleet-observe
@@ -100,7 +100,7 @@ Every user-facing capability has a stable id in the feature catalog [`features/f
 | [RAGIO-008](features/features.yml) | Retrieval evaluation | shipped | [`ragio/evaluate.py`](ragio/evaluate.py) · [`eval/README.md`](eval/README.md) | FR11 |
 | [RAGIO-009](features/features.yml) | Web app | shipped | [`app.py`](app.py) · [`README.md`](README.md) | FR12, FR7, FR8, FR9, FR10, FR13 |
 | [RAGIO-010](features/features.yml) | Full archive indexed at eval hit@5 ≥ 0.85 | planned | [`DESIGN.md`](DESIGN.md) | FR14 |
-| [RAGIO-011](features/features.yml) | Episode routing via the summary collection | planned | [`DESIGN.md`](DESIGN.md) | FR15 |
+| [RAGIO-011](features/features.yml) | Episode routing via the summary collection | partial | [`ragio/rag.py`](ragio/rag.py) · [`docs/adr/0007-route-questions-by-episode-summaries.md`](docs/adr/0007-route-questions-by-episode-summaries.md) | FR15 |
 | [RAGIO-012](features/features.yml) | GPU deep listen with a larger Whisper model | planned | [`DESIGN.md`](DESIGN.md) | FR16 |
 | [RAGIO-013](features/features.yml) | Creative modes and an episode/people/themes knowledge graph | planned | [`DESIGN.md`](DESIGN.md) | FR17 |
 | [RAGIO-014](features/features.yml) | Speaker diarization on transcript segments | shipped | [`ragio/context.py`](ragio/context.py) · [`docs/adr/0003-speaker-and-sound-context.md`](docs/adr/0003-speaker-and-sound-context.md) | FR18 |

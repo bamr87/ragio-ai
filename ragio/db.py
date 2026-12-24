@@ -271,10 +271,3 @@ def get_segments(conn: sqlite3.Connection, episode_id: str, start: float = 0.0,
         'WHERE episode_id=? AND start >= ? AND "end" <= ? ORDER BY idx',
         (episode_id, start, end),
     ).fetchall()
-
-
-def episode_text(conn: sqlite3.Connection, episode_id: str) -> str:
-    rows = conn.execute(
-        "SELECT text FROM windows WHERE episode_id=? ORDER BY idx", (episode_id,)
-    ).fetchall()
-    return "\n".join(r["text"] for r in rows)
