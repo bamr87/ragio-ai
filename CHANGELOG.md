@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file. It is written by [release-please](https://github.com/googleapis/release-please) from the Conventional Commit PR titles, and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Do not edit it by hand.
 
+## [0.4.0](https://github.com/bamr87/ragio-ai/compare/v0.3.0...v0.4.0) (2026-12-24)
+
+
+### Features
+
+* a golden eval set of 60 questions, scored by kind and moment ([92d49a7](https://github.com/bamr87/ragio-ai/commit/92d49a7f93bffab37c816e8fe0bdaff73e4cff5a))
+* a golden eval set of 60 questions, scored by kind and moment ([535fc3a](https://github.com/bamr87/ragio-ai/commit/535fc3abbbd232584959a39c26ded03f9a946932))
+* episode context, a Pipeline view and GPU transcription ([2f33a58](https://github.com/bamr87/ragio-ai/commit/2f33a58d5277c3269bc42e6bb477309785bfbf3b))
+* episode context, a Pipeline view and GPU transcription ([7787c87](https://github.com/bamr87/ragio-ai/commit/7787c87125387dafb117a34eb5e37e57632d2636))
+* leave ads inserted at download out of search and answers ([f7f89b6](https://github.com/bamr87/ragio-ai/commit/f7f89b6c81485a3d08467168d0a80c4d2a0557d4))
+* search, filter, sort, group and tag the episode list ([b71ec57](https://github.com/bamr87/ragio-ai/commit/b71ec57c6786edc5168975b297c14446a166ab91))
+* search, filter, sort, group and tag the episode list ([a309e72](https://github.com/bamr87/ragio-ai/commit/a309e72c1155ded76bff81798738fa1405f1c743))
+
+
+### Bug Fixes
+
+* **pipeline:** retry failed downloads and self-heal the transcript cache ([17b2815](https://github.com/bamr87/ragio-ai/commit/17b2815990cc1b781bf03c122760901731c9adaa))
+* **transcribe:** give whisper.cpp faster-whisper's voice-detection settings ([9fd2d02](https://github.com/bamr87/ragio-ai/commit/9fd2d0294a34e98fdaf8d522fbfb31c63880f596))
+* **transcribe:** give whisper.cpp faster-whisper's voice-detection settings ([693b9fb](https://github.com/bamr87/ragio-ai/commit/693b9fbaeb7c9ce23d8d64fabd997150e64bcb27))
+
 ## [0.3.0](https://github.com/bamr87/ragio-ai/compare/v0.2.2...v0.3.0) (2026-12-20)
 
 
