@@ -8,6 +8,8 @@ import {
   fmtDuration, fmtSpan, fmtTime, highlightParts, insertedParts, itemSource, jobProgress, momentHash, notebookMarkdown, parseAnswer, parseRoute, parseTime, safeUrl,
   scoreLanes, segmentAt, spansAt, spansIn, speakerOf, spokenNow, statusCounts, stepCommand, timeTicks, voiceEvidence, voiceName, voiceSlots, voicesLine,
   wordAt, wordFrom, wordTo, yearSeries,
+  browseParams, browseState, cleanTag, countBy, facetCounts, filterEpisodes, groupEpisodes, lengthOf, mergedTags, parseTags,
+  peopleOf, renamedTag, seriesOf, sortEpisodes, tagCounts, tagMap, valuesOf, withTag, withoutTag, yearOf,
 } from '../../static/js/core.js';
 
 const SOURCE = {
@@ -317,4 +319,110 @@ test('insertedParts names what was inserted at download, with where it was heard
   assert.deepEqual(insertedParts({ repeats: [] }), []);
   assert.deepEqual(insertedParts({}), [], 'a transcript from before `ragio repeats` has none');
   assert.deepEqual(insertedParts(null), []);
+});
+
+// --- the episode list ---------------------------------------------------------------------------------
+
+const EPISODES = [
+  { id: 'a', title: 'More Perfect: Cruel and Unusual', published: '2026-03-01', duration_sec: 3900, status: 'indexed', has_context: true,
+    summary: 'About punishment.', themes: ['justice', 'law'], people: ['Jad Abumrad', 'José Ruiz'], voices: ['Jad Abumrad'], sounds: ['Laughter'] },
+  { id: 'b', title: 'Memory and Forgetting', published: '2007-06-08', duration_sec: 3500, status: 'indexed', has_context: true,
+    summary: 'How we remember.', themes: ['memory', 'sleep'], people: ['Oliver Sacks'], voices: ['Robert Krulwich'], sounds: ['Laughter', 'Chewing, mastication'] },
+  { id: 'c', title: 'More Perfect: The Imperfect Plaintiffs', published: '2016-07-02', duration_sec: 1500, status: 'chunked', has_context: false,
+    summary: null, themes: [], people: [], voices: [], sounds: [] },
+  { id: 'd', title: 'Sleep', published: null, duration_sec: null, status: 'failed', has_context: false,
+    summary: 'On sleep and memory.', themes: ['Sleep', 'memory'], people: ['Jose Ruiz'], voices: [], sounds: [] },
+];
+const ids = (list) => list.map((ep) => ep.id);
+const state = (query = '') => browseState(new URLSearchParams(query));
+
+test('series, year, length and people of an episode', () => {
+  assert.deepEqual(EPISODES.map((ep) => seriesOf(ep.title)), ['More Perfect', '', 'More Perfect', '']);
+  assert.equal(seriesOf('A: b'), '');                         // too short to be a series
+  assert.equal(seriesOf('What time is it: now'), 'What time is it');
+  assert.deepEqual(EPISODES.map(yearOf), [2026, 2007, 2016, null]);
+  assert.deepEqual([0, 600, 1200, 2399, 3599, 3600, null].map(lengthOf), ['', 'short', 'mid', 'mid', 'full', 'long', '']);
+  assert.deepEqual(peopleOf(EPISODES[0]), ['Jad Abumrad', 'José Ruiz']);  // the named voice once
+  assert.deepEqual(valuesOf(EPISODES[1], 'tag', { b: ['to hear'] }), ['to hear']);
+});
+
+test('the state survives the URL, unknown values dropped', () => {
+  const s = state('q=sleep&theme=memory|sleep&sound=Chewing%2C%20mastication&from=2007&to=2016&length=full&sort=old&group=theme&detail=1&has=summary');
+  assert.deepEqual([s.theme, s.sound, s.from, s.to, s.length, s.sort, s.group, s.detail, s.has],
+    [['memory', 'sleep'], ['Chewing, mastication'], 2007, 2016, 'full', 'old', 'theme', true, 'summary']);
+  assert.deepEqual(state(new URLSearchParams(browseParams(s)).toString()), s);
+  const bad = state('sort=toString&group=constructor&has=__proto__&length=huge&from=20&status=lost');
+  assert.deepEqual([bad.sort, bad.group, bad.has, bad.length, bad.from, bad.status], ['new', 'none', '', '', null, '']);
+  assert.deepEqual(browseParams(state()), { q: '', status: '', from: '', to: '', length: '', series: '', has: '',
+    theme: '', person: '', sound: '', tag: '', sort: '', group: '', detail: '' });
+});
+
+test('filters: every value chosen must match, words without accents, years leave the undated out', () => {
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('theme=memory'))), ['b', 'd']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('theme=memory|SLEEP'))), ['b', 'd']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('theme=memory&person=oliver%20sacks'))), ['b']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('person=Jose%20Ruiz'))), ['a', 'd']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('q=jose'))), ['a', 'd']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('q=more%20perfect%20plaintiffs'))), ['c']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('q=laughter'))), ['a', 'b']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('from=2010'))), ['a', 'c']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('to=2016'))), ['b', 'c']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('series=More%20Perfect&length=mid'))), ['c']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('has=context'))), ['a', 'b']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('has=summary&status=failed'))), ['d']);
+  const tags = { c: ['to hear'] };
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('tag=To%20Hear'), tags)), ['c']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('q=hear'), tags)), ['c']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('has=untagged'), tags)), ['a', 'b', 'd']);
+  assert.deepEqual(ids(filterEpisodes(EPISODES, state('has=tagged'), tags)), ['c']);
+});
+
+test('sorting keeps the undated and the unknown lengths last', () => {
+  assert.deepEqual(ids(sortEpisodes(EPISODES, 'new')), ['a', 'c', 'b', 'd']);
+  assert.deepEqual(ids(sortEpisodes(EPISODES, 'old')), ['b', 'c', 'a', 'd']);
+  assert.deepEqual(ids(sortEpisodes(EPISODES, 'long')), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids(sortEpisodes(EPISODES, 'short')), ['c', 'b', 'a', 'd']);
+  assert.deepEqual(ids(sortEpisodes(EPISODES, 'title')), ['b', 'a', 'c', 'd']);
+  assert.deepEqual(ids(EPISODES), ['a', 'b', 'c', 'd']);  // a copy: the list given is not reordered
+});
+
+test('groups: in reading order, an episode under each of its values, the ones with none last', () => {
+  const label = (groups) => groups.map((g) => [g.label, ids(g.episodes)]);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'none')), [['', ['a', 'b', 'c', 'd']]]);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'year')), [['2026', ['a']], ['2016', ['c']], ['2007', ['b']], ['No date', ['d']]]);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'year', { sort: 'old' })).map(([l]) => l), ['2007', '2016', '2026', 'No date']);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'series')), [['More Perfect', ['a', 'c']], ['Not in a series', ['b', 'd']]]);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'length')),
+    [['20 to 40 min', ['c']], ['40 to 60 min', ['b']], ['Over an hour', ['a']], ['Length unknown', ['d']]]);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'status')).map(([l]) => l), ['indexed', 'chunked', 'failed']);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'theme')),
+    [['memory', ['b', 'd']], ['sleep', ['b', 'd']], ['justice', ['a']], ['law', ['a']], ['No themes', ['c']]]);
+  // "José Ruiz" and "Jose Ruiz" are one person, and an episode is in a group once.
+  const person = groupEpisodes([{ ...EPISODES[0], people: ['José Ruiz', 'Jose Ruiz'] }, EPISODES[3]], 'person');
+  assert.deepEqual(label(person), [['José Ruiz', ['a', 'd']], ['Jad Abumrad', ['a']]]);
+  assert.deepEqual(label(groupEpisodes(EPISODES, 'tag', { tags: { b: ['x'] } })), [['x', ['b']], ['Not tagged', ['a', 'c', 'd']]]);
+});
+
+test('counts for the filters', () => {
+  assert.deepEqual(facetCounts(EPISODES, 'theme').slice(0, 2), [{ value: 'memory', n: 2 }, { value: 'sleep', n: 2 }]);
+  assert.deepEqual(facetCounts(EPISODES, 'sound'), [{ value: 'Laughter', n: 2 }, { value: 'Chewing, mastication', n: 1 }]);
+  assert.deepEqual(countBy(EPISODES, (ep) => seriesOf(ep.title)), [{ value: 'More Perfect', n: 2 }]);
+});
+
+test('tags: typed, tidied, stored and changed without touching the map given', () => {
+  assert.deepEqual(parseTags(' to hear,  Memory , memory,, a|b '), ['to hear', 'Memory', 'a b']);
+  assert.equal(cleanTag('x'.repeat(60)).length, 40);
+  assert.deepEqual(tagMap({ a: ['x', 'X', 7, 'y,z'], b: 'x', c: [], '': ['q'] }), { a: ['x', 'y z'] });
+  assert.deepEqual(tagMap(null), {});
+  assert.deepEqual(tagMap(['x']), {});
+  const map = { a: ['x'] };
+  const tagged = withTag(map, ['a', 'b'], 'X');
+  assert.deepEqual(tagged, { a: ['x'], b: ['X'] });
+  assert.deepEqual(map, { a: ['x'] });
+  assert.deepEqual(withTag(map, ['a'], '  '), map);
+  assert.deepEqual(withoutTag(tagged, ['a', 'b', 'z'], 'x'), {});
+  assert.deepEqual(renamedTag({ a: ['x', 'y'], b: ['x'] }, 'x', 'y'), { a: ['y'], b: ['y'] });
+  assert.deepEqual(tagCounts({ a: ['x', 'y'], b: ['x'] }), [{ value: 'x', n: 2 }, { value: 'y', n: 1 }]);
+  assert.deepEqual(mergedTags({ a: ['x'] }, { schema: 'ragio-tags/v1', tags: { a: ['X', 'y'], b: ['z'] } }), [{ a: ['x', 'y'], b: ['z'] }, 2]);
+  assert.deepEqual(mergedTags({}, { b: ['z'] }), [{ b: ['z'] }, 1]);
 });

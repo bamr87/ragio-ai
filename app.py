@@ -8,7 +8,7 @@ Endpoints
   GET  /readyz                readiness: SQLite + Qdrant checks → 200 "ok" or 503 "degraded"
   GET  /version               {"name","version","commit","built_at"}: release-please version, $GIT_SHA, $BUILT_AT
   GET  /api/capabilities      what this server is set up to do: deep listen, exact-word search
-  GET  /api/episodes          catalog with pipeline status
+  GET  /api/episodes          catalog with pipeline status, summary, themes, people, named voices, sounds
   GET  /api/episodes/{id}     one episode + its windows (the retrieval units)
   GET  /api/episodes/{id}/transcript?format=json|txt|vtt|srt&words=true
                               the transcript as timestamped paragraphs (with word timings), or as a file
@@ -46,7 +46,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from qdrant_client.http.exceptions import ApiException as QdrantApiError, UnexpectedResponse as QdrantResponseError
 
-from ragio import __version__, cite, clips, config, db, index, jobs, pipeline, rag, textsearch, transcript
+from ragio import __version__, browse, cite, clips, config, db, index, jobs, pipeline, rag, textsearch, transcript
 
 log = logging.getLogger("ragio.app")
 
@@ -178,12 +178,7 @@ def capabilities() -> dict:
 @app.get("/api/episodes")
 def episodes():
     with db.tx() as conn:
-        rows = conn.execute(
-            "SELECT id, title, published, duration_sec, page_url, status, error, "
-            "EXISTS (SELECT 1 FROM context_runs c WHERE c.episode_id = episodes.id) AS has_context "
-            "FROM episodes ORDER BY published DESC"
-        ).fetchall()
-    return [{**dict(r), "has_context": bool(r["has_context"])} for r in rows]
+        return browse.episodes(conn)
 
 
 @app.get("/api/episodes/{episode_id}")

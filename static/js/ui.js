@@ -60,6 +60,7 @@ const ICONS = {
   sound: 'M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4',
   phone: 'M6 3h3l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v3a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z',
   megaphone: 'M4 10v4h3l9 4V6l-9 4zM19.5 9.5a4 4 0 0 1 0 5M8 14l1 5h2',
+  tag: 'M3 4h8l10 10-7 7L4 11zM7.5 8a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1z',
 };
 
 export function icon(name, { filled = false } = {}) {
@@ -254,6 +255,16 @@ export function navigate(hash) {
 export function replaceHash(hash) {
   history.replaceState(null, '', hash);
   document.dispatchEvent(new CustomEvent('ragio:rehash'));
+}
+
+/** Offer text to the reader as a file to download. */
+export function saveFile(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const link = h('a', { href: url, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export const store = {

@@ -7,7 +7,7 @@
 
 import { citeBibtex, citeText, fmtTime, itemSource, momentHash, notebookMarkdown, safeUrl } from './core.js';
 import { playButton } from './components.js';
-import { copyText, fill, h, icon, notice, store, toast } from './ui.js';
+import { copyText, fill, h, icon, notice, saveFile, store, toast } from './ui.js';
 
 const KEY = 'notebook';
 const SCHEMA = 'ragio-notebook/v1';
@@ -211,12 +211,7 @@ export function render(main) {
       bib: () => [items.map((item) => citeBibtex(itemSource(item))).join('\n\n') + '\n', 'application/x-bibtex'],
       json: () => [JSON.stringify({ schema: SCHEMA, exported_at: new Date().toISOString(), items }, null, 2) + '\n', 'application/json'],
     }[kind]();
-    const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
-    const link = h('a', { href: url, download: `ragio-notebook-${day}.${kind}` });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile(`ragio-notebook-${day}.${kind}`, text, type);
   }
 
   async function importFile() {

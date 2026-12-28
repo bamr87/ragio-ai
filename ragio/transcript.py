@@ -31,7 +31,7 @@ import json
 import logging
 from pathlib import Path
 
-from . import config, context, db, repeats
+from . import browse, config, context, db, repeats
 
 log = logging.getLogger("ragio.transcript")
 
@@ -125,6 +125,7 @@ def load(episode_id: str, words: bool = False) -> dict | None:
     pipeline got. `has_audio` is whether the downloaded file is on disk to play. With `words`,
     each segment whose word timings are known carries them (see `attach_words`), and
     `word_timings` counts those segments. `context` is None until `ragio context` has run.
+    `episode.about` is the summary read into its text, themes and people (`browse.parse_summary`).
     """
     with db.tx() as conn:
         ep = db.get_episode(conn, episode_id)
@@ -137,6 +138,7 @@ def load(episode_id: str, words: bool = False) -> dict | None:
     episode = {key: ep[key] for key in ("id", "title", "published", "duration_sec", "page_url",
                                         "status", "error", "description", "summary")}
     episode["has_audio"] = bool(audio) and Path(audio).is_file()
+    episode["about"] = browse.parse_summary(ep["summary"])  # the summary's text, themes and people
     counted = {"segments": len(segments), "words": sum(len(seg["text"].split()) for seg in segments)}
     if words:
         counted["word_timings"] = attach_words(segments, cached_segments(episode_id))
