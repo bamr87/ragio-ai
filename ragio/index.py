@@ -9,6 +9,7 @@ Two collections:
 """
 from __future__ import annotations
 
+import time
 import uuid
 
 import qdrant_client
@@ -19,7 +20,7 @@ from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.llms.ollama import Ollama
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 
-from . import config, context, db, jobs
+from . import config, context, db, jobs, repeats
 
 NAMESPACE = uuid.UUID("7d3a4f7e-2d0b-4b83-9d2c-000000000001")
 
@@ -129,17 +130,47 @@ def index_segments(recreate: bool = False, batch_episodes: int = 10) -> None:
             job.advance(count=len(batch))
 
 
+# The transcript comes first and the instructions last: a prompt too long for the context is cut
+# from its start, which would leave the instructions in place (summary_source keeps it short enough).
 SUMMARY_PROMPT = (
-    "You are cataloguing an episode of the radio show Radiolab. Using the transcript below, write:\n"
-    "1. A 3–5 sentence summary of what the episode is about and how it unfolds.\n"
-    "2. A line 'Themes:' with 5–10 comma-separated themes/topics.\n"
-    "3. A line 'People:' with notable guests or figures mentioned.\n"
-    "Be concrete and factual; do not invent details.\n\nTITLE: {title}\n\nTRANSCRIPT:\n{text}"
+    "Below, between the lines, is the transcript{excerpts} of an episode of the radio show Radiolab "
+    "titled \"{title}\".\n----\n{text}\n----\n"
+    "You are cataloguing this episode. Using only the transcript above, write exactly three lines:\n"
+    "Summary: 3 to 5 sentences on what the episode is about and how it unfolds.\n"
+    "Themes: 5 to 10 themes or topics, separated by commas.\n"
+    "People: the notable guests and figures it names, separated by commas, or none.\n"
+    "Be concrete and factual, and do not invent details."
 )
+SUMMARY_ANSWER_TOKENS = 700  # room for the three lines
+CHARS_PER_TOKEN = 3.5  # conservative: these transcripts run about 4 characters a token
+BLOCK_SEGMENTS = 40  # a long transcript is cut by blocks of this many segments, a minute or two each
 
 
-def index_episode_summaries(recreate: bool = False, max_chars: int = 60_000) -> None:
-    """Parent index: one node per episode with an LLM summary (needs Ollama running)."""
+def summary_source(conn, episode_id: str) -> tuple[str, bool]:
+    """The episode's own words for its summary, and whether they had to be cut to fit the model's
+    context. Material inserted at download is left out (docs/adr/0006). A transcript too long keeps
+    blocks spread evenly over the whole episode, not only its start, with [...] where one was left out."""
+    segments = [dict(r) for r in db.get_segments(conn, episode_id)]
+    cut = repeats.inserted_segments(conn, episode_id, segments)
+    lines = [s["text"].strip() for s in segments if s["idx"] not in cut and s["text"].strip()]
+    budget = int((config.LLM_CONTEXT - SUMMARY_ANSWER_TOKENS) * CHARS_PER_TOKEN) - len(SUMMARY_PROMPT)
+    text = " ".join(lines)
+    if len(text) <= budget:
+        return text, False
+    blocks = [" ".join(lines[i:i + BLOCK_SEGMENTS]) for i in range(0, len(lines), BLOCK_SEGMENTS)]
+    keep = min(len(blocks), max(1, int(len(blocks) * budget / len(text))))
+    while True:  # `keep` blocks evenly spaced, the first and the last among them
+        picks = sorted({round(i * (len(blocks) - 1) / max(1, keep - 1)) for i in range(keep)})
+        text = " [...] ".join(blocks[i] for i in picks)
+        if len(text) <= budget or keep == 1:
+            return text, True
+        keep -= 1
+
+
+def index_episode_summaries(recreate: bool = False, limit: int | None = None, redo: tuple[str, ...] = ()) -> None:
+    """Parent index: one node per episode with an LLM summary (needs Ollama running). Each run writes
+    the summaries still missing, at most `limit` of them, or, given `redo`, those episodes' summaries
+    again and no others; and adds every summary that has no point in the collection yet."""
     configure_llamaindex()
     client = qdrant()
     if recreate and client.collection_exists(config.EPISODE_COLLECTION):
@@ -147,24 +178,44 @@ def index_episode_summaries(recreate: bool = False, max_chars: int = 60_000) -> 
     store = vector_store(config.EPISODE_COLLECTION)
     ctx = StorageContext.from_defaults(vector_store=store)
     with db.tx() as conn:
-        eps = conn.execute("SELECT * FROM episodes WHERE status='indexed' ORDER BY published").fetchall()
-    print(f"summaries: {len(eps)} episodes → {config.EPISODE_COLLECTION}")
-    with jobs.track("summaries", len(eps), {"recreate": recreate}) as job:
-        for ep in eps:
+        eps = [dict(r) for r in conn.execute("SELECT * FROM episodes WHERE status='indexed' ORDER BY published")]
+    todo = [ep for ep in eps if ep["id"] in redo] if redo else [ep for ep in eps if not ep["summary"]][:limit]
+    have = set()
+    if client.collection_exists(config.EPISODE_COLLECTION):
+        ids = [node_id(ep["id"]) for ep in eps if ep["summary"]]
+        have = {str(p.id) for p in client.retrieve(config.EPISODE_COLLECTION, ids=ids, with_payload=False)} if ids else set()
+    unindexed = [ep for ep in eps if ep["summary"] and node_id(ep["id"]) not in have and ep not in todo]
+    print(f"summaries: {len(todo)} to write, {len(unindexed)} written but not indexed → {config.EPISODE_COLLECTION}")
+    if unindexed:
+        VectorStoreIndex(nodes=[_summary_node(ep) for ep in unindexed], storage_context=ctx)
+    with jobs.track("summaries", len(todo), {"recreate": recreate, "limit": limit}) as job:
+        for ep in todo:
             job.item(ep["id"], ep["title"])
             with db.tx() as conn:
-                summary = ep["summary"]
-                if not summary:
-                    text = db.episode_text(conn, ep["id"])[:max_chars]
-                    summary = Settings.llm.complete(SUMMARY_PROMPT.format(title=ep["title"], text=text)).text.strip()
-                    conn.execute("UPDATE episodes SET summary=? WHERE id=?", (summary, ep["id"]))
-            node = TextNode(
-                id_=node_id(ep["id"]),
-                text=f"Radiolab — {ep['title']} ({ep['published']})\n\n{summary}",
-                metadata={"episode_id": ep["id"], "title": ep["title"], "published": ep["published"] or "",
-                          "page_url": ep["page_url"] or "", "duration_sec": ep["duration_sec"] or 0},
-                excluded_embed_metadata_keys=["episode_id", "page_url", "duration_sec"],
-            )
-            VectorStoreIndex(nodes=[node], storage_context=ctx)
-            print(f"  ✓ {ep['title'][:70]}")
+                text, excerpts = summary_source(conn, ep["id"])
+            started = time.monotonic()
+            reply = Settings.llm.complete(SUMMARY_PROMPT.format(
+                title=ep["title"], text=text, excerpts=" (excerpts spread over the whole episode)" if excerpts else ""))
+            ep["summary"] = reply.text.strip()
+            tokens = (reply.raw or {}).get("prompt_eval_count") or 0
+            with db.tx() as conn:
+                conn.execute("UPDATE episodes SET summary=? WHERE id=?", (ep["summary"], ep["id"]))
+            VectorStoreIndex(nodes=[_summary_node(ep)], storage_context=ctx)
+            warn = ""
+            if tokens >= config.LLM_CONTEXT - SUMMARY_ANSWER_TOKENS:
+                warn = "  !! the prompt may have been cut short"
+            elif not ep["summary"].lstrip("*# ").lower().startswith("summary"):
+                warn = "  !! the reply is not in the asked form"
+            print(f"  ✓ {ep['title'][:50]:50} {len(text):>6} chars{' (excerpts)' if excerpts else ''}, "
+                  f"{tokens:>5} tokens in, {time.monotonic() - started:5.1f} s{warn}")
             job.advance()
+
+
+def _summary_node(ep: dict) -> TextNode:
+    return TextNode(
+        id_=node_id(ep["id"]),
+        text=f"Radiolab — {ep['title']} ({ep['published']})\n\n{ep['summary']}",
+        metadata={"episode_id": ep["id"], "title": ep["title"], "published": ep["published"] or "",
+                  "page_url": ep["page_url"] or "", "duration_sec": ep["duration_sec"] or 0},
+        excluded_embed_metadata_keys=["episode_id", "page_url", "duration_sec"],
+    )

@@ -77,3 +77,19 @@ Measured on 2026-12-23 on the full archive, with the set unchecked. The index he
 - the song sung at a professor's funeral (The Age of Aquaticus).
 
 **These scores are likely optimistic.** Each question was written after reading its passage, so many share its distinctive words, such as a name, "Kaluli" or "carbon foam", which BM25 matches at once. A reader's own wording is usually vaguer. For comparison, 80 episodes looked up by the first sentence of their own feed description reached hit@5 0.78 ([ADR 0006](../docs/adr/0006-leave-inserted-material-out-of-search.md)). Judge a change by how it moves these numbers, not by FR14's target alone.
+
+## Routing
+
+The same day, with every episode summarised, `RAGIO_ROUTING` was measured on the same set ([ADR 0007](../docs/adr/0007-route-questions-by-episode-summaries.md)). Routing off reproduced the baseline above.
+
+| Routing | hit@1 | hit@3 | hit@5 | moment@5 | about hit@1 | fact | person | sound |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| off | 0.82 | 0.95 | 0.97 | 0.93 | 0.73 | 0.80 | 0.93 | 0.80 |
+| fuse | 0.80 | 0.93 | 0.97 | 0.93 | 0.87 | 0.80 | 0.87 | 0.67 |
+| filter | 0.77 | 0.87 | 0.88 | 0.82 | 0.87 | 0.73 | 0.87 | 0.60 |
+
+The kind columns are hit@1. Fuse lifted three "about" questions and none fell. Of the other kinds, eight fell and three rose, all within the top five. Filter dropped five answers out of the top five. Each row is a few questions apart on an unchecked set; run all three again once the set is checked:
+
+```bash
+for r in off fuse filter; do RAGIO_ROUTING=$r python -m ragio eval > eval-$r.log; done
+```

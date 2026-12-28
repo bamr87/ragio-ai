@@ -78,6 +78,15 @@ AUDIO_LLM_MODEL = os.environ.get("RAGIO_AUDIO_MODEL", "Qwen/Qwen2-Audio-7B-Instr
 TOP_K = int(os.environ.get("RAGIO_TOP_K", "8"))
 SPARSE_TOP_K = int(os.environ.get("RAGIO_SPARSE_TOP_K", "12"))
 NEIGHBOR_WINDOWS = int(os.environ.get("RAGIO_NEIGHBORS", "1"))  # expand each hit by ±N windows
+# Episode routing (FR15): find candidate episodes by their summaries (`index --summaries`) first.
+#   off     passages alone, as before
+#   fuse    also search the passages of the routed episodes, and rank episodes by both
+#   filter  search only the passages of the routed episodes
+ROUTING = os.environ.get("RAGIO_ROUTING", "off")
+ROUTINGS = ("off", "fuse", "filter")
+if ROUTING not in ROUTINGS:
+    raise SystemExit(f"RAGIO_ROUTING is one of {', '.join(ROUTINGS)}, not {ROUTING!r}")
+ROUTE_EPISODES = int(os.environ.get("RAGIO_ROUTE_EPISODES", "8"))  # candidate episodes per question
 
 # --- Pipeline runs (ragio/jobs.py, the UI's Pipeline view) ------------------------------
 # Whether the page may start and stop pipeline steps. Even when on, only a page opened at

@@ -3,7 +3,7 @@
 > A proposed plan to measure and enrich ragio's data (voices and names, episode summaries, passage vectors) and to let readers explore it in the web app as people, maps and timelines, phase by phase, each with a measured exit.
 
 - **Status**: proposed, 2026-12-22, by an agent for the maintainer. Nothing here is a requirement or a feature until the maintainer approves it ([constitution](../constitution.md) § 4). The numbers below were measured on the full archive on that date.
-- **Progress**: § 4.0.3 is drafted: 60 questions in `eval/questions.jsonl`, with how they were made in [eval/README.md](../../eval/README.md). On the unchecked set the baseline is hit@1 0.82, hit@3 0.95, hit@5 0.97 and moment@5 0.93, measured 2026-12-23. It waits for the maintainer's check.
+- **Progress**: § 4.0.3 is drafted: 60 questions in `eval/questions.jsonl`, with how they were made in [eval/README.md](../../eval/README.md). On the unchecked set the baseline is hit@1 0.82, hit@3 0.95, hit@5 0.97 and moment@5 0.93, measured 2026-12-23. It waits for the maintainer's check. § 4.2.1 and § 4.2.3 are done: all 681 episodes have a summary, and routing is built behind `RAGIO_ROUTING`, off by default. Fuse lifts "about" questions (hit@1 0.73 to 0.87) but scores hit@1 0.80 overall against 0.82, so the exit is not met ([ADR 0007](../adr/0007-route-questions-by-episode-summaries.md)).
 - **Related**: PRD FR14, FR15, FR17; RAGIO-010, RAGIO-011, RAGIO-013, RAGIO-014, RAGIO-023; [ADR 0003](../adr/0003-speaker-and-sound-context.md) (speakers and sound), [ADR 0004](../adr/0004-run-pipeline-steps-from-the-page.md) (runs from the page).
 
 ## 1. Where the data stands
